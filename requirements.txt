@@ -1,0 +1,9 @@
+streamlit
+folium
+streamlit-folium
+geopandas
+pandas
+numpy
+openpyxl
+matplotlib
+reportlab
