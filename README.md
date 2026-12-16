@@ -11,7 +11,7 @@ TerraTrace помогает решить, какие километры нефт
 |---|---|
 | Сайт (Streamlit) | `app.py`, `scoring.py` (модель риска), `report.py` (PDF) |
 | Готовые слои, которые читает сайт | `analyzed_segments.geojson`, `flow_paths.geojson` (Коми), `regions/perm/`, `regions/usinsk/`, `passport_demo.csv` |
-| Скрипты, которые эти слои собирают | `0_…7_*.py`, `prepare_*.py`, `import_ndwi_tiff.py`, `fix_ids.py` |
+| Скрипты, которые эти слои собирают | `0_…7_*.py`, `run_region.py`, `prepare_*.py`, `import_ndwi_tiff.py`, `fix_ids.py` |
 
 Сайт **ничего не пересчитывает**: он только читает готовые GeoJSON. Слои собираются заранее
 на своём компьютере скриптами ниже, а результат кладётся в репозиторий.
@@ -51,7 +51,10 @@ pip install -r requirements-build.txt
 
 1. `python 0_download_osm.py perm` — скачивает трубы, реки, болота и дороги в `regions/perm/`
    (`python 0_download_osm.py perm scan` — только посмотреть, есть ли там трубы).
-2. Дальше слои для территории считает `run_region.py`. **Этого скрипта пока нет в репозитории.**
+2. `python run_region.py perm` — по очереди запускает для территории шаги 1, 2b, 3, 4 и 6
+   (работает внутри папки `regions/perm/`, геология берётся из общей папки `geology/`).
+   Если шаг остановился, после исправления можно продолжить с него: `python run_region.py perm 4`.
+3. Из корня: `python 7_substance.py`, `python fix_ids.py`, `python 5_demo_passport.py`.
 
 ### Проверка на реальных авариях (Альберта, Канада)
 
