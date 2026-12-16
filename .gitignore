@@ -41,3 +41,15 @@
 !prepare_lithology.py
 !prepare_alberta.py
 !run_region.py
+
+# проверка на реальных разливах (ground truth + классическое ML)
+!requirements-ml.txt
+!ground_truth/
+!ground_truth/README.md
+!ground_truth/spills_russia.csv
+!ml/
+!ml/*.py
+!ml/results/
+!ml/results/*.csv
+!ml/results/*.json
+!ml/results/*.md
