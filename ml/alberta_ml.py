@@ -224,6 +224,29 @@ def main():
     print("\nРазливы (по причине трубы, с 2010) на 1000 км по возрасту трубы:")
     print(by_age.to_string())
 
+    # Какие исходные факторы важны для бустинга: насколько падает AUC, если перемешать один фактор
+    from sklearn.inspection import permutation_importance
+    gb = fitted["Градиентный бустинг"]
+    pi = permutation_importance(gb, X.iloc[te], y[te], scoring="roc_auc", n_repeats=5, random_state=SEED)
+    imp = pd.Series(pi.importances_mean, index=X.columns).sort_values(ascending=False)
+    print("\nВажность факторов для бустинга (на сколько падает AUC без фактора):")
+    print(imp.round(3).to_string())
+
+    def rate(col, bins=None):
+        g = pd.cut(df[col], bins) if bins is not None else df[col].fillna("нет данных")
+        t = df.groupby(g, observed=True).agg(km=("len_km", "sum"), spills=("spills", "sum"))
+        t = t[t["km"] >= 300]
+        t["разливов_на_1000_км"] = (t["spills"] / t["km"] * 1000).round(1)
+        return t.sort_values("разливов_на_1000_км", ascending=False)
+
+    df["maop_mpa"] = df["maop_kpa"] / 1000
+    tables = {"material": rate("material"), "int_coat": rate("int_coat"), "substance": rate("substance"),
+              "maop_mpa": rate("maop_mpa", [0, 2, 4, 6, 8, 10, 15, 30]), "diam_mm": rate("diam_mm", [0, 70, 100, 130, 200, 400, 2000])}
+    for k, t in tables.items():
+        print(f"\nРазливы на 1000 км по фактору {k}:")
+        print(t.to_string())
+        t.to_csv(OUT / f"alberta_spills_by_{k}.csv", encoding="utf-8")
+    imp.to_csv(OUT / "alberta_gb_permutation_importance.csv", header=["auc_drop"], encoding="utf-8")
     by_age.to_csv(OUT / "alberta_spills_by_age.csv", encoding="utf-8")
     coefs.to_csv(OUT / "alberta_logreg_coefficients.csv", header=["coef"], encoding="utf-8")
     (OUT / "alberta_results.json").write_text(json.dumps({
