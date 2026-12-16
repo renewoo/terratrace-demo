@@ -110,3 +110,16 @@ def test_stability_label_and_pool_size():
     assert sensitivity.stability_label(0.7) == "скорее устойчиво"
     assert sensitivity.stability_label(0.3) == "зависит от весов"
     assert sensitivity.pool_size(50) == 20 and sensitivity.pool_size(589) == 58 and sensitivity.pool_size(5000) == 100
+
+
+def test_age_plateaus_at_25_years():
+    df = pd.DataFrame({"pipe_age": [0, 10, 25, 40, 60]})
+    FP, _, _, _ = scoring.build_factors(df, DEFAULTS, 2026)
+    assert FP["age"].tolist() == pytest.approx([0, 0.4, 1, 1, 1])
+
+
+def test_pressure_uses_maop_when_given():
+    df = pd.DataFrame({"pressure_mpa": [5.0, 5.0, 5.0], "maop_mpa": [10.0, 5.0, np.nan]})
+    FP, _, _, _ = scoring.build_factors(df, DEFAULTS, 2026)
+    # 50% загрузки, 100% загрузки, без MAOP — старая шкала давление / 10 МПа
+    assert FP["pressure"].tolist() == pytest.approx([0.5, 1.0, 0.5])
