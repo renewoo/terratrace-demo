@@ -1,9 +1,11 @@
-streamlit
-folium
-streamlit-folium
-geopandas
-pandas
-numpy
-openpyxl
-matplotlib
-reportlab
+# Версии зафиксированы, чтобы сайт на Streamlit Cloud не сломался от обновления библиотек.
+# Проверено 16.12.2026 на Python 3.13: приложение открывается, все 6 вкладок без ошибок.
+streamlit==1.68.0
+folium==1.0.0
+streamlit-folium==0.28.1
+geopandas==1.2.1
+pandas==3.1.2
+numpy==2.5.5
+openpyxl==3.1.5
+matplotlib==3.11.2
+reportlab==5.1.3

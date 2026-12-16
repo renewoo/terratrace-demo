@@ -1,0 +1,43 @@
+# Игнорировать всё, кроме файлов демо-сайта и скриптов пересборки слоёв.
+# Большие исходные файлы (снимки, рельеф, геология, резервные копии) в репозиторий не попадают:
+# где их взять, написано в README.md.
+*
+!.gitignore
+!README.md
+!app.py
+!scoring.py
+!report.py
+!requirements.txt
+!requirements-build.txt
+!passport_demo.csv
+!analyzed_segments.geojson
+!flow_paths.geojson
+!.streamlit/
+!.streamlit/config.toml
+!assets/
+!assets/logo.png
+!assets/favicon.png
+!assets/fonts/
+!assets/fonts/*.ttf
+!regions/
+!regions/perm/
+!regions/perm/analyzed_segments.geojson
+!regions/perm/flow_paths.geojson
+!regions/usinsk/
+!regions/usinsk/analyzed_segments.geojson
+!regions/usinsk/flow_paths.geojson
+
+# скрипты пересборки слоёв
+!0_download_osm.py
+!1_geo_analysis.py
+!2b_sentinel_cdse.py
+!3_threats.py
+!4_geology.py
+!5_demo_passport.py
+!6_hydrology.py
+!7_substance.py
+!fix_ids.py
+!import_ndwi_tiff.py
+!prepare_lithology.py
+!prepare_alberta.py
+!run_region.py

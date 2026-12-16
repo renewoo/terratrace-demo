@@ -1,0 +1,9 @@
+# Библиотеки для скриптов пересборки слоёв (запускаются на своём компьютере, не на Streamlit Cloud).
+# Установка:  pip install -r requirements-build.txt
+-r requirements.txt
+rasterio==1.5.2
+pyogrio==0.13.0
+pyproj==3.8.0
+shapely==2.2.0
+requests==2.34.2
+certifi==2026.11.20
