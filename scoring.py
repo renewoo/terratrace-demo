@@ -152,6 +152,22 @@ def _level(x, scale=1.0):
     return np.digitize(x, [t * scale for t in LEVEL_THRESHOLDS]) + 1
 
 
+def prepare_factors(df, defaults, now_year, open_only=False):
+    """build_factors() плюс режим open_only: факторы паспорта трубы исключаются (NaN), веса остальных пересчитаются."""
+    FP, FC, real_P, filled = build_factors(df, defaults, now_year)
+    if open_only:
+        FP[PASSPORT_KEYS] = np.nan
+        real_P[PASSPORT_KEYS] = False
+    return FP, FC, real_P, filled
+
+
+def risk_from_factors(FP, FC, w_p, w_c):
+    """Быстрый расчёт индекса риска без причин и округления (для анализа чувствительности)."""
+    P, _, _ = weighted(FP, w_p)
+    C, _, _ = weighted(FC, w_c)
+    return P * C / 100
+
+
 def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False):
     """
     df: таблица сегментов (колонки слоёв и опциональные колонки паспорта; NaN = нет данных).
@@ -162,11 +178,7 @@ def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False):
     now_year = now_year or pd.Timestamp.now().year
     w_p = w_p or DEFAULT_W_P
     w_c = w_c or DEFAULT_W_C
-    FP, FC, real_P, filled = build_factors(df, defaults, now_year)
-
-    if open_only:
-        FP[PASSPORT_KEYS] = np.nan            # фактор исключён: веса остальных пересчитаются
-        real_P[PASSPORT_KEYS] = False
+    FP, FC, real_P, filled = prepare_factors(df, defaults, now_year, open_only)
 
     P, CP, covP = weighted(FP, w_p)
     C, CC, covC = weighted(FC, w_c)

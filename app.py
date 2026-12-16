@@ -12,6 +12,7 @@ from streamlit_folium import st_folium
 
 import report
 import scoring
+import sensitivity
 
 _fav = Path(__file__).parent / "assets" / "favicon.png"
 st.set_page_config(page_title="TerraTrace", page_icon=str(_fav) if _fav.exists() else "🛢️", layout="wide")
@@ -151,6 +152,12 @@ def load():
                 part["region"] = "komi" if p == DATA else p.parent.name
             parts.append(part)
     return gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), crs=4326)
+
+
+@st.cache_data(show_spinner="Проверяем устойчивость рейтинга к весам…")
+def stability_for(seg_table, defaults, w_p, w_c, now_year, open_only, top_n):
+    """Анализ чувствительности для одной территории (кэшируется: пересчёт только при смене весов или данных)."""
+    return sensitivity.analyze(seg_table, defaults, w_p, w_c, now_year, open_only, top_n=top_n)
 
 
 @st.cache_data
@@ -503,25 +510,68 @@ with tab_top:
     top = cand.sort_values("risk", ascending=False).groupby("_grp").head(1).copy()
     top["n_seg"] = top["_grp"].map(_cnt)
     top = top.nlargest(20, "risk").copy()
+
+    # Устойчивость к весам: остаётся ли участок в верхушке рейтинга, если веса другие.
+    # «Верхушка» = столько самых рискованных сегментов, сколько понадобилось, чтобы собрать этот топ-20.
+    _reg_df = df[df["region"] == _tr]
+    _depth = int(_reg_df["risk"].rank(ascending=False, method="max").loc[top.index].max())
+    _stab = stability_for(pd.DataFrame(_reg_df.drop(columns="geometry")), defaults, w_p, w_c, NOW_YEAR, OPEN,
+                          max(20, _depth))
+    _ps = _stab["per_segment"]
+    top["stab_share"] = _ps.loc[top.index, "in_top_share"]
+    top["устойчивость"] = [f"{lab} ({sh:.0%})" for lab, sh in
+                           zip(_ps.loc[top.index, "stability"], top["stab_share"])]
+    top["держится_на"] = _ps.loc[top.index, "depends_on"].replace("", "—")
     _mid = top.geometry.representative_point()
     top["lat"], top["lon"] = _mid.y.round(6), _mid.x.round(6)
     top["yandex_maps"] = [f"https://yandex.ru/maps/?pt={lo},{la}&z=15&l=sat,skl"
                           for la, lo in zip(top["lat"], top["lon"])]
     out_t = top[["segment_id", "n_seg", "lat", "lon", "risk", "risk_class", "P", "C", "data_quality",
-                 "reasons_p", "reasons_c", "yandex_maps"]].rename(columns={
+                 "reasons_p", "reasons_c", "устойчивость", "держится_на", "yandex_maps"]].rename(columns={
                      "n_seg": "сегментов_рядом", "risk": "индекс_риска", "risk_class": "класс", "data_quality": "достоверность_%",
                      "reasons_p": "причины_вероятность", "reasons_c": "причины_последствия"})
     if has_demo:
         st.warning("Демо: причины, связанные с возрастом, ЭХЗ, коррозией и ВТД, основаны на вымышленных "
                    "данных паспорта.")
-    st.dataframe(out_t[["segment_id", "сегментов_рядом", "индекс_риска", "класс", "P", "C", "причины_вероятность",
-                        "причины_последствия", "yandex_maps"]], hide_index=True,
+    st.dataframe(out_t[["segment_id", "сегментов_рядом", "индекс_риска", "класс", "P", "C", "устойчивость",
+                        "держится_на", "причины_вероятность", "причины_последствия", "yandex_maps"]], hide_index=True,
                  column_config={"yandex_maps": st.column_config.LinkColumn("Карта", display_text="открыть"),
+                                "устойчивость": st.column_config.TextColumn(
+                                    "Устойчивость к весам",
+                                    help="В какой доле из 200 сценариев со случайными весами (каждый вес ±50%) "
+                                         "участок остаётся в верхушке рейтинга."),
+                                "держится_на": st.column_config.TextColumn(
+                                    "Держится на факторе",
+                                    help="Если убрать этот фактор из модели, участок выпадает из верхушки рейтинга."),
                                 "причины_вероятность": st.column_config.TextColumn("Причины (вероятность)", width="large"),
                                 "причины_последствия": st.column_config.TextColumn("Причины (последствия)", width="large")})
     st.caption("Соседние километры с высоким индексом объединены: показан самый рискованный сегмент, "
                "в колонке «сегментов_рядом» — сколько сегментов из 10% самых рискованных лежат рядом (в пределах 300 м). "
                "Координаты и достоверность — в файлах CSV и Excel.")
+
+    with st.expander("Насколько рейтинг зависит от весов"):
+        _sm, _n = _stab["summary"], _stab["top_n"]
+        _cnt_lab = top["stab_share"].map(sensitivity.stability_label).value_counts()
+        st.markdown(f"""
+Веса модели экспертные. Чтобы понять, не держится ли рейтинг на конкретных числах, мы пересчитали его
+**{_stab['n_runs']} раз**, каждый раз меняя все веса случайно в пределах **±{_stab['spread']:.0%}** от текущих.
+Верхушка рейтинга здесь — {_n} самых рискованных сегментов территории: из них собран топ-20.
+
+- Участков в списке: {len(top)}. Устойчивы (в верхушке в 90% сценариев и чаще): **{_cnt_lab.get('устойчиво', 0)}**;
+  скорее устойчивы (60–90%): **{_cnt_lab.get('скорее устойчиво', 0)}**;
+  зависят от весов (реже 60%): **{_cnt_lab.get('зависит от весов', 0)}**.
+- Порядок всех сегментов почти не меняется: корреляция рангов (Спирмен) {_sm['spearman_median']:.3f}
+  (1 = порядок тот же).
+- В типичном сценарии в верхушке остаётся {_sm['overlap_median']:.0%} исходных участков,
+  в худших 5% сценариев — {_sm['overlap_p5']:.0%}.
+""")
+        st.caption("Что будет, если убрать один фактор целиком: сколько участков верхушки останется на месте. "
+                   "Чем меньше число, тем сильнее рейтинг опирается на этот фактор.")
+        _bf = _stab["by_factor"].sort_values("kept")
+        st.dataframe(pd.DataFrame({
+            "Фактор": _bf["label"], "Группа": _bf["group"].map({"P": "вероятность", "C": "последствия"}),
+            "Остаётся в верхушке": [f"{k} из {t}" for k, t in zip(_bf["kept"], _bf["top_n"])]}),
+            hide_index=True)
 
     d1, d2 = st.columns(2)
     d1.download_button("Скачать CSV", out_t.to_csv(index=False, sep=";").encode("utf-8-sig"),
@@ -663,7 +713,8 @@ P не поднимается выше ~40–45, и с обычными поро
 - Литология GLiM мелкомасштабная: для коридора трубы это общий геологический фон, а не локальная геология; на равнине она почти не различает участки.
 - ВТД и электрометрия пока демонстрационные (если загружен passport_demo.csv) — реальные данные есть только у оператора.
 - Режим «Только открытые данные»: факторы паспорта трубы исключены, веса внешних факторов пересчитаны. Это честная картина того, что видно без данных оператора, но не полная оценка риска.
-- Классы риска определяются фиксированными порогами на неоткалиброванной шкале: распределение по классам — свойство весов, а не доказательство опасности. Сжатие порогов P в режиме открытых данных (×0,6) — тоже экспертное допущение.
+- Устойчивость рейтинга к весам проверяется на вкладке «Топ-20»: 200 пересчётов со случайными весами (±50%) и удаление каждого фактора по очереди. Это показывает, какие участки в топе при любых разумных весах, но не заменяет калибровку по реальным авариям.
+- Классы риска определяются фиксированными порогами на неоткалиброванной шкале: распределение по классам — свойство весов, а не доказательство опасности.
 - Не учтены: смещения поверхности (InSAR, Sentinel-1), объём и вязкость утечки, сейсмика.
 """)
 
