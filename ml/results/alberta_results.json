@@ -1,0 +1,74 @@
+{
+  "lines": 66452,
+  "lines_with_spill": 923,
+  "spills_matched": 1004,
+  "since_year": 2010,
+  "split": "GroupShuffleSplit by 50 km blocks, test 30%",
+  "test_metrics": [
+    {
+      "method": "Случайный выбор",
+      "auc": 0.487,
+      "avg_precision": 0.015,
+      "capture_top10pct_lines": 0.104,
+      "capture_top10pct_km": 0.104
+    },
+    {
+      "method": "Только длина линии",
+      "auc": 0.557,
+      "avg_precision": 0.017,
+      "capture_top10pct_lines": 0.136,
+      "capture_top10pct_km": 0.0
+    },
+    {
+      "method": "Как в TerraTrace (возраст+давление), на км",
+      "auc": 0.53,
+      "avg_precision": 0.015,
+      "capture_top10pct_lines": 0.088,
+      "capture_top10pct_km": 0.028
+    },
+    {
+      "method": "Как в TerraTrace × длина",
+      "auc": 0.564,
+      "avg_precision": 0.017,
+      "capture_top10pct_lines": 0.136,
+      "capture_top10pct_km": 0.0
+    },
+    {
+      "method": "Логистическая регрессия",
+      "auc": 0.68,
+      "avg_precision": 0.04,
+      "capture_top10pct_lines": 0.3,
+      "capture_top10pct_km": 0.232
+    },
+    {
+      "method": "Градиентный бустинг",
+      "auc": 0.687,
+      "avg_precision": 0.038,
+      "capture_top10pct_lines": 0.32,
+      "capture_top10pct_km": 0.268
+    }
+  ],
+  "stability_auc": {
+    "Как в TerraTrace × длина": [
+      0.57,
+      0.58,
+      0.594,
+      0.565,
+      0.592
+    ],
+    "Логистическая регрессия": [
+      0.66,
+      0.677,
+      0.662,
+      0.687,
+      0.682
+    ],
+    "Градиентный бустинг": [
+      0.689,
+      0.677,
+      0.689,
+      0.696,
+      0.722
+    ]
+  }
+}

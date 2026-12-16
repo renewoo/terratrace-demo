@@ -28,7 +28,10 @@ P_LABELS = {
 C_LABELS = {"river": "Близость реки", "wetland": "Близость болота", "ndwi": "Вода и заболоченность (спутник, NDWI)",
             "flow": "Путь разлива до реки (по рельефу)"}
 
-DEFAULT_W_P = {"age": 18, "pressure": 8, "ecp": 14, "insp": 9, "corrosion": 14,
+# Веса «возраст» и «давление» поправлены по проверке на реальных разливах Альберты (ml/results/README.md):
+# давление по паспорту оказалось не признаком риска (трубы с высоким расчётным давлением MAOP ломаются реже),
+# поэтому его вес снижен с 8 до 4. Остальные веса по-прежнему экспертные.
+DEFAULT_W_P = {"age": 18, "pressure": 4, "ecp": 14, "insp": 9, "corrosion": 14,
                "incidents": 9, "repairs": 6, "roads": 12, "slope": 10,
                "soil": 12, "permafrost": 6, "landslide": 8, "karst": 6, "litho": 5, "vtd": 16}
 
@@ -39,6 +42,11 @@ PASSPORT_KEYS = ["age", "pressure", "ecp", "insp", "corrosion", "incidents", "re
 # Ориентировочные значения: проверьте по satellite_preview.jpg и подправьте под свой регион.
 NDWI_DRY, NDWI_WET = -0.7, 0.0
 DEFAULT_W_C = {"river": 25, "wetland": 35, "ndwi": 25, "flow": 35}
+
+# Возраст: по разливам Альберты риск растёт примерно до 25 лет, дальше выходит на плато
+# (разливов на 1000 км: до 10 лет 5, 10–20 лет 12, 20–30 лет 17, старше 30 лет около 15).
+# Поэтому фактор возраста = возраст / 25 (было / 50), старше 25 лет — максимум.
+AGE_PLATEAU_YEARS = 25
 
 CORE_FIELDS = {"age": "pipe_age", "pressure": "pressure_mpa", "ecp": "ecp_flag", "insp": "last_inspection_year"}
 CLASSES = ["низкий", "средний", "высокий", "критический"]
@@ -107,8 +115,11 @@ def build_factors(df, defaults, now_year):
     ndwi = _col(df, "satellite_ndwi")
 
     FP = pd.DataFrame(index=df.index)
-    FP["age"] = clip01(age / 50)
-    FP["pressure"] = clip01(pres / 10)
+    FP["age"] = clip01(age / AGE_PLATEAU_YEARS)
+    # Давление: если в паспорте есть расчётное давление MAOP, считаем загрузку трубы (рабочее / MAOP).
+    # Само по себе высокое давление не опасно: трубы под него толще (проверка на Альберте).
+    maop = _col(df, "maop_mpa")
+    FP["pressure"] = clip01(pres / 10).where(maop.isna() | (maop <= 0), clip01(pres / maop))
     FP["ecp"] = 1 - ecp
     FP["insp"] = clip01((now_year - insp) / 10)
     FP["corrosion"] = clip01(_col(df, "corrosion_rate_mm_year") / 0.5)
@@ -224,7 +235,8 @@ def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False):
         d_road = num(r, "dist_to_road_m")
         return {
             "age": f"возраст трубы {num(r, 'pipe_age'):.0f} лет",
-            "pressure": f"давление {num(r, 'pressure_mpa'):.1f} МПа",
+            "pressure": (f"давление {num(r, 'pressure_mpa'):.1f} МПа ({num(r, 'pressure_mpa') / num(r, 'maop_mpa') * 100:.0f}% от MAOP)"
+                         if num(r, "maop_mpa", 0) > 0 else f"давление {num(r, 'pressure_mpa'):.1f} МПа"),
             "ecp": "нет ЭХЗ",
             "insp": f"обследование в {num(r, 'last_inspection_year'):.0f} г.",
             "corrosion": f"коррозия {num(r, 'corrosion_rate_mm_year'):.2f} мм/год",

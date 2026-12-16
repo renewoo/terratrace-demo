@@ -1,0 +1,3 @@
+# Для проверки модели на реальных разливах (ml/alberta_ml.py). Сайту не нужно.
+-r requirements-build.txt
+scikit-learn>=1.5

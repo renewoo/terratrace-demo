@@ -1,0 +1,37 @@
+,coef
+cat__material_unknown,-2.0485867601319674
+cat__material_composite,1.72772535362328
+cat__int_coat_infrequent_sklearn,1.6783527805753253
+cat__material_infrequent_sklearn,-1.3826850039539633
+cat__material_fibreglass,1.3760271709526555
+cat__int_coat_free standing,-1.3528974341286724
+cat__material_polyethylene,-1.3230648504697788
+cat__int_coat_freestand composite,1.1962189819241638
+cat__ext_coat_infrequent_sklearn,-1.1366138247796327
+cat__int_coat_uncoated,-1.101071251021394
+cat__ext_coat_fbe,1.0910110344406194
+cat__material_steel,0.9178019231190335
+cat__substance_condensate,-0.9107001400336294
+cat__ext_coat_none,-0.8659918504260575
+cat__substance_oil-well effluent,0.7800965300776019
+cat__int_coat_expanded liner hdpe,-0.7356446474890341
+cat__int_coat_thin film,-0.7147348895216794
+cat__int_coat_yes,-0.6573074925442646
+cat__int_coat_freestand fibreglass,0.6158369408466786
+cat__substance_crude oil,-0.6021785569047271
+cat__ext_coat_unknown,0.47963647566409146
+num__d_over_t,0.3551263281256213
+cat__int_coat_cement,0.3384648444979356
+num__log_len_km,0.24421060513987156
+cat__ext_coat_other,-0.2326460758636016
+num__maop_mpa,-0.21488979965260196
+num__diam_mm,-0.20996388862794452
+num__age,0.15744752766699555
+num__missingindicator_d_over_t,-0.114712063595731
+cat__ext_coat_нет данных,-0.1034226571572509
+cat__ext_coat_polye,0.035244731261126476
+num__wall_mm,-0.022696473113325195
+num__missingindicator_maop_mpa,-0.016199748738346197
+num__missingindicator_diam_mm,-0.016199748738346197
+num__missingindicator_wall_mm,-0.01619974873834573
+num__h2s,0.016172645523167745
