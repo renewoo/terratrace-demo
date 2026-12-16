@@ -20,7 +20,7 @@ P_LABELS = {
     "age": "Возраст трубы", "pressure": "Давление", "ecp": "Нет ЭХЗ",
     "insp": "Давность обследования", "corrosion": "Скорость коррозии",
     "incidents": "История аварий", "repairs": "История ремонтов",
-    "roads": "Дороги / просеки", "slope": "Уклон у реки (размыв)",
+    "roads": "Дороги / просеки", "slope": "Уклон рельефа",
     "soil": "Коррозионная агрессивность грунта", "permafrost": "Мерзлота / пучение",
     "landslide": "Оползневая опасность", "karst": "Карст",
     "litho": "Геологическая чувствительность (породы)", "vtd": "Дефекты по ВТД",
@@ -42,6 +42,14 @@ DEFAULT_W_C = {"river": 25, "wetland": 35, "ndwi": 25, "flow": 35}
 
 CORE_FIELDS = {"age": "pipe_age", "pressure": "pressure_mpa", "ecp": "ecp_flag", "insp": "last_inspection_year"}
 CLASSES = ["низкий", "средний", "высокий", "критический"]
+
+# Пороги уровней 1–5 для P и C (шкала 0–100).
+LEVEL_THRESHOLDS = [20, 40, 60, 80]
+# В режиме «только открытые данные» 8 факторов паспорта трубы исключены, и P на практике не поднимается
+# выше ~40–45 (на демо-данных максимум 42). С обычными порогами почти все участки попадают в P1–P2,
+# и классы «высокий» и «критический» остаются пустыми. Поэтому для P в этом режиме пороги сжимаются:
+# 20/40/60/80 x 0,6 = 12/24/36/48. Это экспертное допущение, как и веса.
+P_OPEN_SCALE = 0.6
 
 # Коды первого уровня классификации GLiM -> понятные названия
 LITHO_RU = {
@@ -107,8 +115,8 @@ def build_factors(df, defaults, now_year):
     FP["incidents"] = clip01(_col(df, "incidents_count") / 3)
     FP["repairs"] = clip01(_col(df, "repairs_count") / 5)
     FP["roads"] = np.where(d_road.isna(), np.nan, np.where(cross > 0, 1.0, clip01(1 - d_road / 300)))
-    river_prox = clip01(1 - d_river.fillna(5000) / 1000)
-    FP["slope"] = clip01(slope / 12) * (0.3 + 0.7 * river_prox)      # NaN, если рельефа нет
+    # Близость реки уже учтена в C, поэтому в уклон она не входит (иначе река считалась бы дважды)
+    FP["slope"] = clip01(slope / 12)      # NaN, если рельефа нет
     FP["soil"] = clip01(_col(df, "soil_corrosivity"))
     FP["permafrost"] = clip01(_col(df, "permafrost_prob"))
     FP["landslide"] = clip01(_col(df, "landslide_index"))
@@ -140,8 +148,8 @@ def build_factors(df, defaults, now_year):
     return FP, FC, real_P, filled
 
 
-def _level(x):
-    return np.digitize(x, [20, 40, 60, 80]) + 1
+def _level(x, scale=1.0):
+    return np.digitize(x, [t * scale for t in LEVEL_THRESHOLDS]) + 1
 
 
 def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False):
@@ -167,7 +175,7 @@ def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False):
     out["P"] = P.round(1)
     out["C"] = C.round(1)
     out["risk"] = (P * C / 100).round(1)
-    out["level_p"] = _level(out["P"])
+    out["level_p"] = _level(out["P"], P_OPEN_SCALE if open_only else 1.0)
     out["level_c"] = _level(out["C"])
     score = out["level_p"] * out["level_c"]
     out["risk_class"] = score.map(class_of)
@@ -175,10 +183,18 @@ def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False):
 
     wp = pd.Series({k: float(w_p.get(k, 0)) for k in FP.columns})
     wc = pd.Series({k: float(w_c.get(k, 0)) for k in FC.columns})
-    real_share_p = (real_P * wp).sum(axis=1) / max(wp.sum(), 1e-9)
     real_share_c = (FC.notna() * wc).sum(axis=1) / max(wc.sum(), 1e-9)
-    # P (состояние трубы) важнее для достоверности: без паспорта компании качество не может быть высоким
-    out["data_quality"] = (100 * (0.7 * real_share_p + 0.3 * real_share_c)).round(0)
+    if open_only:
+        # Паспорт трубы в этом режиме не используется вовсе, поэтому он не должен занижать покрытие:
+        # считаем, какая доля открытых слоёв (P без паспорта + C) реально есть у сегмента.
+        open_keys = [k for k in FP.columns if k not in PASSPORT_KEYS]
+        wo = wp[open_keys]
+        real_share_open = (real_P[open_keys] * wo).sum(axis=1) / max(wo.sum(), 1e-9)
+        out["data_quality"] = (100 * (0.5 * real_share_open + 0.5 * real_share_c)).round(0)
+    else:
+        real_share_p = (real_P * wp).sum(axis=1) / max(wp.sum(), 1e-9)
+        # P (состояние трубы) важнее для достоверности: без паспорта компании качество не может быть высоким
+        out["data_quality"] = (100 * (0.7 * real_share_p + 0.3 * real_share_c)).round(0)
 
     # ---- текстовые причины
     rows = pd.concat([df.reset_index(drop=True), filled.reset_index(drop=True)], axis=1)
@@ -204,7 +220,7 @@ def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False):
             "repairs": f"ремонтов: {num(r, 'repairs_count'):.0f}",
             "roads": ("пересечение дорог/просек" if num(r, "road_crossings", 0) > 0
                       else f"дорога в {d_road:.0f} м"),
-            "slope": f"уклон {num(r, 'slope_deg'):.0f}° рядом с рекой",
+            "slope": f"уклон {num(r, 'slope_deg'):.0f}°",
             "soil": f"агрессивный грунт (pH {num(r, 'soil_ph'):.1f}, глина {num(r, 'soil_clay_pct'):.0f}%)",
             "permafrost": f"вероятность мерзлоты {num(r, 'permafrost_prob') * 100:.0f}%",
             "landslide": "повышенная оползневая опасность",
