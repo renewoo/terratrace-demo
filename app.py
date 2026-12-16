@@ -70,9 +70,12 @@ OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 ESRI_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 
 
-def make_map(default="dark"):
-    """Карта с тремя подложками: тёмная, обычная (OSM), спутник. Первая в списке показывается по умолчанию."""
-    m = folium.Map(tiles=None)
+def make_map(default="dark", max_zoom=18):
+    """Карта с тремя подложками: тёмная, обычная (OSM), спутник. Первая в списке показывается по умолчанию.
+    max_zoom — потолок приближения (у спутника Esri дальше определённого масштаба серый фон «нет данных»)."""
+    m = folium.Map(tiles=None, max_zoom=max_zoom)
+    # Убираем флаг в подписи «Leaflet» (подписи OpenStreetMap, CARTO и Esri остаются: их требует лицензия)
+    m.get_root().header.add_child(folium.Element("<style>.leaflet-attribution-flag {display: none !important;}</style>"))
     layers = {
         "dark": ("Тёмная карта", DARK_TILES, "© OpenStreetMap contributors © CARTO"),
         "osm": ("Карта OSM", OSM_TILES, "© OpenStreetMap contributors"),
@@ -80,7 +83,8 @@ def make_map(default="dark"):
     }
     for key in [default] + [k for k in layers if k != default]:
         name, url, attr = layers[key]
-        folium.TileLayer(url, attr=attr, name=name, overlay=False, control=True).add_to(m)
+        folium.TileLayer(url, attr=attr, name=name, overlay=False, control=True,
+                          max_zoom=max_zoom, max_native_zoom=min(max_zoom, 18)).add_to(m)
     return m
 
 
@@ -452,7 +456,7 @@ with tab_flow:
         else:
             st.write(f"**{sid}:** до реки в пределах 5 км поток не доходит"
                      + (" (стекает в болото)." if r1["flow_via_wetland"] == 1 else "."))
-        mf = make_map("osm")
+        mf = make_map("osm", max_zoom=16)   # дальше 16 у спутника Esri серый фон: приближение ограничено
         folium.GeoJson(one[["segment_id", "geometry"]],
                        style_function=lambda ft: {"color": "#d73027", "weight": 6}).add_to(mf)
         bds = list(one.total_bounds)
