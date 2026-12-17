@@ -88,19 +88,17 @@ REGION_NAMES_EN = {"komi": "Komi", "perm": "Perm", "usinsk": "Usinsk"}
 SUBSTANCE_EN = {"газ": "gas", "нефть": "crude oil", "нефтепродукты": "oil products", "не указано": "not specified"}
 NOW_YEAR = datetime.now().year
 
-DARK_TILES = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
 OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 ESRI_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 
 
-def make_map(default="dark", max_zoom=18):
-    """Карта с тремя подложками: тёмная, обычная (OSM), спутник. Первая в списке показывается по умолчанию.
+def make_map(default="osm", max_zoom=18):
+    """Карта с двумя подложками: обычная (OSM) и спутник. Первая в списке показывается по умолчанию.
     max_zoom — потолок приближения (у спутника Esri дальше определённого масштаба серый фон «нет данных»)."""
     m = folium.Map(tiles=None, max_zoom=max_zoom)
-    # Убираем флаг в подписи «Leaflet» (подписи OpenStreetMap, CARTO и Esri остаются: их требует лицензия)
+    # Убираем флаг в подписи «Leaflet» (подписи OpenStreetMap и Esri остаются: их требует лицензия)
     m.get_root().header.add_child(folium.Element("<style>.leaflet-attribution-flag {display: none !important;}</style>"))
     layers = {
-        "dark": (T("Тёмная карта", "Dark map"), DARK_TILES, "© OpenStreetMap contributors © CARTO"),
         "osm": (T("Карта OSM", "OSM map"), OSM_TILES, "© OpenStreetMap contributors"),
         "sat": (T("Спутник (Esri)", "Satellite (Esri)"), ESRI_TILES, "Esri World Imagery"),
     }
@@ -435,7 +433,7 @@ with tab_map:
                       format_func=lambda r: T("Все территории", "All areas") if r == "__all__" else region_label(r))
     _sub = df if _focus == "__all__" else df[df["region"] == _focus]
     b = _sub.total_bounds
-    m = make_map("dark")
+    m = make_map("osm")   # тёмная подложка CARTO убрана: она стала требовать ключ (надпись «API KEY REQUIRED»)
     m.fit_bounds([[b[1], b[0]], [b[3], b[2]]])
 
     if len(view):
@@ -457,9 +455,9 @@ with tab_map:
                   for c in ["критический", "высокий", "средний", "низкий"])
     st.markdown(f'<div>{_lg}<span class="tt-hint">'
                 + T('Наведите курсор на участок, чтобы увидеть причины. '
-                    'Подложку (тёмная, OSM, спутник) можно переключить в меню слоёв справа вверху.',
+                    'Подложку (OSM или спутник) можно переключить в меню слоёв справа вверху.',
                     'Hover over a segment to see the reasons. '
-                    'Switch the base map (dark, OSM, satellite) in the layer menu at the top right.')
+                    'Switch the base map (OSM or satellite) in the layer menu at the top right.')
                 + '</span></div>', unsafe_allow_html=True)
 
 # ------------------------------------------------------------------ матрица
