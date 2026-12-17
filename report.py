@@ -174,8 +174,9 @@ def build_report(info, cp, cc, labels, table_rows, selected_lines, neighbor_line
 
     # --- сводка
     cls_col = colors.HexColor(class_colors[info["risk_class"]])
-    cells = [("КЛАСС РИСКА", info["risk_class"].upper()), ("ИНДЕКС РИСКА", f"{info['risk']:.0f}"),
-             ("ВЕРОЯТНОСТЬ P", f"{info['P']:.0f}"), ("ПОСЛЕДСТВИЯ C", f"{info['C']:.0f}"),
+    cells = [("КЛАСС РИСКА", info["risk_class"].upper()), ("ИНДЕКС РИСКА", f"{info['risk']:.1f}"),
+             ("ВЕРОЯТНОСТЬ P", f"{info['P']:.1f} · P{info['level_p']}" if "level_p" in info else f"{info['P']:.1f}"),
+             ("ПОСЛЕДСТВИЯ C", f"{info['C']:.1f} · C{info['level_c']}" if "level_c" in info else f"{info['C']:.1f}"),
              ("ПОКРЫТИЕ ДАННЫМИ", f"{info['data_quality']:.0f}%")]
     row = [[Paragraph(a, st["lab"]), Paragraph(esc(b), st["val"] if len(b) < 9 else ParagraphStyle(
         "v2", parent=st["val"], fontSize=11.5, leading=15))] for a, b in cells]
