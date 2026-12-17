@@ -23,6 +23,8 @@ pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
+Российский хостинг (Timeweb Cloud и др.), где сайт открывается из России: см. [deploy/README.md](deploy/README.md).
+
 ## Пересборка слоёв
 
 ```
