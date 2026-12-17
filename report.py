@@ -31,6 +31,19 @@ LIME = colors.HexColor("#8DBF10")          # лайм, потемнее: чит�
 LINE = colors.HexColor("#D8DCD2")
 VERSION = "0.1"
 
+# Подписи отчёта на английском (lang="en"); русский текст остаётся в коде как есть
+EN = {
+    "1 км": "1 km", "участок": "segment", "путь разлива": "spill path",
+    "Вклад в вероятность отказа P, баллы": "Contribution to failure probability P, points",
+    "Вклад в тяжесть последствий C, баллы": "Contribution to consequence severity C, points",
+    "нет значимых факторов": "no significant factors",
+    "низкий": "low", "средний": "medium", "высокий": "high", "критический": "critical",
+}
+
+
+def _t(text, lang):
+    return EN.get(text, text) if lang == "en" else text
+
 
 def _fonts(assets_dir):
     d = Path(assets_dir) / "fonts"
@@ -77,7 +90,7 @@ def _lines(ax, segs, color, lw, ls="-", z=2):
         ax.plot(xy[:, 0], xy[:, 1], color=color, lw=lw, ls=ls, solid_capstyle="round", zorder=z)
 
 
-def _map_png(selected, neighbors, flow, class_colors, seg_id):
+def _map_png(selected, neighbors, flow, class_colors, seg_id, lang="ru"):
     """Схема участка без подложки: соседние сегменты по классам риска, выбранный выделен, путь разлива пунктиром."""
     fig, ax = plt.subplots(figsize=(7.0, 3.5), dpi=200)
     ax.set_facecolor("#F5F6F2")
@@ -98,15 +111,15 @@ def _map_png(selected, neighbors, flow, class_colors, seg_id):
     km_deg = 1.0 / (111.32 * np.cos(np.radians(lat)))
     bx, by = ax.get_xlim()[0] + padx * 0.6, ax.get_ylim()[0] + pady * 0.5
     ax.plot([bx, bx + km_deg], [by, by], color="#111111", lw=2.2, zorder=6)
-    ax.text(bx + km_deg / 2, by + pady * 0.18, "1 км", ha="center", va="bottom", fontsize=7, zorder=6)
+    ax.text(bx + km_deg / 2, by + pady * 0.18, _t("1 км", lang), ha="center", va="bottom", fontsize=7, zorder=6)
     ax.set_xticks([]); ax.set_yticks([])
     for sp in ax.spines.values():
         sp.set_color("#C9CEC2")
-    handles = [plt.Line2D([0], [0], color="#E5252A", lw=4, label=f"участок {seg_id}")]
+    handles = [plt.Line2D([0], [0], color="#E5252A", lw=4, label=f"{_t('участок', lang)} {seg_id}")]
     for cls in ("критический", "высокий", "средний", "низкий"):
-        handles.append(plt.Line2D([0], [0], color=class_colors[cls], lw=3, label=cls))
+        handles.append(plt.Line2D([0], [0], color=class_colors[cls], lw=3, label=_t(cls, lang)))
     if flow:
-        handles.append(plt.Line2D([0], [0], color="#1F78B4", lw=2, ls=(0, (3, 2)), label="путь разлива"))
+        handles.append(plt.Line2D([0], [0], color="#1F78B4", lw=2, ls=(0, (3, 2)), label=_t("путь разлива", lang)))
     ax.legend(handles=handles, loc="upper right", fontsize=6.5, frameon=True, framealpha=.92, ncol=1)
     buf = io.BytesIO()
     fig.tight_layout(pad=0.4)
@@ -116,7 +129,7 @@ def _map_png(selected, neighbors, flow, class_colors, seg_id):
     return buf, 7.0 / 3.5
 
 
-def _bars_png(cp, cc, labels):
+def _bars_png(cp, cc, labels, lang="ru"):
     """Вклад факторов в P и в C (баллы)."""
     fig, axes = plt.subplots(1, 2, figsize=(7.0, 2.5), dpi=200)
     for ax, ser, title, col in ((axes[0], cp, "Вклад в вероятность отказа P, баллы", "#5E8F00"),
@@ -128,12 +141,12 @@ def _bars_png(cp, cc, labels):
         ax.set_yticklabels(["\n".join(textwrap.wrap(n, 26)) for n in names], fontsize=6.3)
         for i, v in enumerate(s.values):
             ax.text(v + 0.3, i, f"{v:.0f}", va="center", fontsize=6.5)
-        ax.set_title(title, fontsize=7.5, loc="left", color="#222222")
+        ax.set_title(_t(title, lang), fontsize=7.5, loc="left", color="#222222")
         ax.tick_params(axis="x", labelsize=6.5)
         for side in ("top", "right"):
             ax.spines[side].set_visible(False)
         if len(s) == 0:
-            ax.text(0.5, 0.5, "нет значимых факторов", ha="center", va="center", transform=ax.transAxes, fontsize=7)
+            ax.text(0.5, 0.5, _t("нет значимых факторов", lang), ha="center", va="center", transform=ax.transAxes, fontsize=7)
     fig.tight_layout(pad=0.5)
     buf = io.BytesIO()
     fig.savefig(buf, format="png")
@@ -143,14 +156,17 @@ def _bars_png(cp, cc, labels):
 
 
 def build_report(info, cp, cc, labels, table_rows, selected_lines, neighbor_lines, flow_lines,
-                 class_colors, assets_dir, limits):
+                 class_colors, assets_dir, limits, lang="ru"):
     """
     info: словарь {segment_id, region, risk_class, risk, P, C, data_quality, reasons_p, reasons_c, mode_text}
     cp, cc: pandas.Series вкладов факторов (индекс — ключи факторов); labels: ключ -> русское название
     table_rows: список (параметр, значение, источник)
     selected_lines / flow_lines: списки массивов Nx2 (долгота, широта); neighbor_lines: [(список массивов, класс)]
     limits: список строк с ограничениями. Возвращает байты PDF.
+    lang: язык подписей отчёта ("ru" по умолчанию или "en"); тексты в info, table_rows и limits
+          приложение передаёт уже на нужном языке.
     """
+    en = lang == "en"
     assets = Path(assets_dir)
     _fonts(assets)
     st = {
@@ -166,18 +182,23 @@ def build_report(info, cp, cc, labels, table_rows, selected_lines, neighbor_line
     esc = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")  # noqa: E731
     story = []
 
-    story.append(Banner(assets / "logo.png", f"Отчёт по участку {info['segment_id']}",
-                        f"{info['region']} · сформирован {datetime.date.today().strftime('%d.%m.%Y')}"))
+    if en:
+        story.append(Banner(assets / "logo.png", f"Segment report {info['segment_id']}",
+                            f"{info['region']} · generated {datetime.date.today().strftime('%d %b %Y')}"))
+    else:
+        story.append(Banner(assets / "logo.png", f"Отчёт по участку {info['segment_id']}",
+                            f"{info['region']} · сформирован {datetime.date.today().strftime('%d.%m.%Y')}"))
     story.append(Spacer(1, 4 * mm))
     story.append(Paragraph(esc(info["mode_text"]), st["small"]))
     story.append(Spacer(1, 3 * mm))
 
     # --- сводка
     cls_col = colors.HexColor(class_colors[info["risk_class"]])
-    cells = [("КЛАСС РИСКА", info["risk_class"].upper()), ("ИНДЕКС РИСКА", f"{info['risk']:.1f}"),
-             ("ВЕРОЯТНОСТЬ P", f"{info['P']:.1f} · P{info['level_p']}" if "level_p" in info else f"{info['P']:.1f}"),
-             ("ПОСЛЕДСТВИЯ C", f"{info['C']:.1f} · C{info['level_c']}" if "level_c" in info else f"{info['C']:.1f}"),
-             ("ПОКРЫТИЕ ДАННЫМИ", f"{info['data_quality']:.0f}%")]
+    cells = [("RISK CLASS" if en else "КЛАСС РИСКА", _t(info["risk_class"], lang).upper()),
+             ("RISK INDEX" if en else "ИНДЕКС РИСКА", f"{info['risk']:.1f}"),
+             ("PROBABILITY P" if en else "ВЕРОЯТНОСТЬ P", f"{info['P']:.1f} · P{info['level_p']}" if "level_p" in info else f"{info['P']:.1f}"),
+             ("CONSEQUENCE C" if en else "ПОСЛЕДСТВИЯ C", f"{info['C']:.1f} · C{info['level_c']}" if "level_c" in info else f"{info['C']:.1f}"),
+             ("DATA COVERAGE" if en else "ПОКРЫТИЕ ДАННЫМИ", f"{info['data_quality']:.0f}%")]
     row = [[Paragraph(a, st["lab"]), Paragraph(esc(b), st["val"] if len(b) < 9 else ParagraphStyle(
         "v2", parent=st["val"], fontSize=11.5, leading=15))] for a, b in cells]
     t = Table([[c[0] for c in row], [c[1] for c in row]], colWidths=[CONTENT_W * w for w in (.26, .17, .19, .19, .19)])
@@ -190,17 +211,20 @@ def build_report(info, cp, cc, labels, table_rows, selected_lines, neighbor_line
     story.append(t)
 
     # --- схема
-    story.append(Paragraph("Положение участка", st["h2"]))
-    buf, ratio = _map_png(selected_lines, neighbor_lines, flow_lines, class_colors, info["segment_id"])
+    story.append(Paragraph("Segment location" if en else "Положение участка", st["h2"]))
+    buf, ratio = _map_png(selected_lines, neighbor_lines, flow_lines, class_colors, info["segment_id"], lang)
     story.append(Image(buf, width=CONTENT_W, height=CONTENT_W / ratio))
-    story.append(Paragraph("Схема без картографической подложки: соседние километры трассы показаны цветом их класса риска.",
+    story.append(Paragraph("Sketch without a base map: neighbouring kilometres of the route are coloured by their risk class."
+                           if en else
+                           "Схема без картографической подложки: соседние километры трассы показаны цветом их класса риска.",
                            st["small"]))
 
     # --- факторы
-    story.append(Paragraph("Почему участок получил такую оценку", st["h2"]))
-    buf2, ratio2 = _bars_png(cp, cc, labels)
+    story.append(Paragraph("Why the segment got this score" if en else "Почему участок получил такую оценку", st["h2"]))
+    buf2, ratio2 = _bars_png(cp, cc, labels, lang)
     story.append(Image(buf2, width=CONTENT_W, height=CONTENT_W / ratio2))
-    for title, key in (("Вероятность отказа (P)", "reasons_p"), ("Тяжесть последствий (C)", "reasons_c")):
+    for title, key in ((("Failure probability (P)" if en else "Вероятность отказа (P)"), "reasons_p"),
+                       (("Consequence severity (C)" if en else "Тяжесть последствий (C)"), "reasons_c")):
         parts = [p.strip() for p in str(info[key]).split(";") if p.strip()]
         story.append(Spacer(1, 1.5 * mm))
         story.append(Paragraph(f"<b>{title}:</b>", st["body"]))
@@ -208,7 +232,8 @@ def build_report(info, cp, cc, labels, table_rows, selected_lines, neighbor_line
             story.append(Paragraph(esc(p), st["bul"], bulletText="•"))
 
     # --- исходные данные
-    data = [[Paragraph("Параметр", st["cellb"]), Paragraph("Значение", st["cellb"]), Paragraph("Источник", st["cellb"])]]
+    heads = ("Parameter", "Value", "Source") if en else ("Параметр", "Значение", "Источник")
+    data = [[Paragraph(h, st["cellb"]) for h in heads]]
     data += [[Paragraph(esc(a), st["cell"]), Paragraph(f"<b>{esc(b)}</b>", st["cell"]), Paragraph(esc(c), st["cell"])]
              for a, b, c in table_rows]
     td = Table(data, colWidths=[CONTENT_W * .43, CONTENT_W * .27, CONTENT_W * .30], repeatRows=1)
@@ -218,10 +243,10 @@ def build_report(info, cp, cc, labels, table_rows, selected_lines, neighbor_line
         ("LINEBELOW", (0, 0), (-1, -1), 0.4, LINE), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
     ]))
-    story.append(KeepTogether([Paragraph("Исходные данные по участку", st["h2"]), td]))
+    story.append(KeepTogether([Paragraph("Input data for the segment" if en else "Исходные данные по участку", st["h2"]), td]))
 
     # --- ограничения
-    lim = [Paragraph("Что важно знать об этой оценке", st["h2"])] + \
+    lim = [Paragraph("What to keep in mind about this score" if en else "Что важно знать об этой оценке", st["h2"])] + \
           [Paragraph(esc(x), st["bul"], bulletText="•") for x in limits]
     story.append(KeepTogether(lim))
 
@@ -231,13 +256,19 @@ def build_report(info, cp, cc, labels, table_rows, selected_lines, neighbor_line
         canv.line(MARGIN, 12 * mm, PAGE_W - MARGIN, 12 * mm)
         canv.setFont("LS", 7)
         canv.setFillColor(GREY)
-        canv.drawString(MARGIN, 8 * mm, f"TerraTrace v{VERSION} · демонстрационная версия · не заменяет инженерную оценку")
-        canv.drawRightString(PAGE_W - MARGIN, 8 * mm, f"Стр. {doc.page}")
+        if en:
+            canv.drawString(MARGIN, 8 * mm, f"TerraTrace v{VERSION} · demo version · does not replace an engineering assessment")
+            canv.drawRightString(PAGE_W - MARGIN, 8 * mm, f"Page {doc.page}")
+        else:
+            canv.drawString(MARGIN, 8 * mm, f"TerraTrace v{VERSION} · демонстрационная версия · не заменяет инженерную оценку")
+            canv.drawRightString(PAGE_W - MARGIN, 8 * mm, f"Стр. {doc.page}")
         canv.restoreState()
 
     out = io.BytesIO()
     doc = SimpleDocTemplate(out, pagesize=A4, leftMargin=MARGIN, rightMargin=MARGIN, topMargin=12 * mm,
-                            bottomMargin=17 * mm, title=f"TerraTrace — отчёт по участку {info['segment_id']}",
+                            bottomMargin=17 * mm,
+                            title=(f"TerraTrace — segment report {info['segment_id']}" if en
+                                   else f"TerraTrace — отчёт по участку {info['segment_id']}"),
                             author="TerraTrace")
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return out.getvalue()
