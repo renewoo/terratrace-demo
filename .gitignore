@@ -14,6 +14,13 @@
 !flow_paths.geojson
 !.streamlit/
 !.streamlit/config.toml
+
+# запуск на своём сервере (Timeweb Cloud и др.)
+!Dockerfile
+!.dockerignore
+!deploy/
+!deploy/*.sh
+!deploy/*.md
 !assets/
 !assets/logo.png
 !assets/favicon.png
