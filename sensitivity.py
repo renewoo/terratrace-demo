@@ -96,7 +96,7 @@ def monte_carlo(FP, FC, w_p, w_c, top_n, n_runs=200, spread=0.5, seed=0):
     return per, summary
 
 
-def drop_one(FP, FC, w_p, w_c, top_n):
+def drop_one(FP, FC, w_p, w_c, top_n, labels=None):
     """
     Убираем по одному фактору (вес = 0).
     Возвращает (by_factor, falls_out):
@@ -104,30 +104,31 @@ def drop_one(FP, FC, w_p, w_c, top_n):
       falls_out: DataFrame bool (индекс как у FP, колонки — ключи факторов) — True, если сегмент был
         в top_n и выпал из него без этого фактора.
     """
+    labels = labels or ALL_LABELS
     base_top = _top_mask(scoring.risk_from_factors(FP, FC, w_p, w_c), top_n)
     rows, falls = [], {}
     for group, k in active_factors(FP, FC, w_p, w_c):
         wp, wc = dict(w_p), dict(w_c)
         (wp if group == "P" else wc)[k] = 0
         top = _top_mask(scoring.risk_from_factors(FP, FC, wp, wc), top_n)
-        rows.append({"group": group, "factor": k, "label": ALL_LABELS.get(k, k),
+        rows.append({"group": group, "factor": k, "label": labels.get(k, k),
                      "kept": int((top & base_top).sum()), "top_n": int(base_top.sum())})
         falls[k] = base_top & ~top
     by_factor = pd.DataFrame(rows, columns=["group", "factor", "label", "kept", "top_n"])
     return by_factor, pd.DataFrame(falls, index=FP.index, dtype=bool)
 
 
-def stability_label(share):
+STABILITY_EN = {"устойчиво": "stable", "скорее устойчиво": "mostly stable", "зависит от весов": "weight-dependent"}
+
+
+def stability_label(share, lang="ru"):
     """Понятная оценка по доле сценариев, в которых участок остаётся в топе."""
-    if share >= 0.9:
-        return "устойчиво"
-    if share >= 0.6:
-        return "скорее устойчиво"
-    return "зависит от весов"
+    lab = "устойчиво" if share >= 0.9 else "скорее устойчиво" if share >= 0.6 else "зависит от весов"
+    return STABILITY_EN[lab] if lang == "en" else lab
 
 
 def analyze(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False,
-            top_n=None, n_runs=200, spread=0.5, seed=0):
+            top_n=None, n_runs=200, spread=0.5, seed=0, lang="ru"):
     """
     Полный анализ для одной территории.
     df: сегменты ОДНОЙ территории (как в рейтинге приложения).
@@ -137,6 +138,7 @@ def analyze(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False,
       summary: общие показатели случайных весов (см. monte_carlo);
       by_factor: сколько участков топа остаётся при удалении каждого фактора;
       top_n, n_runs, spread.
+    lang: язык подписей ("ru" по умолчанию или "en"); на расчёт не влияет.
     """
     w_p = w_p or scoring.DEFAULT_W_P
     w_c = w_c or scoring.DEFAULT_W_C
@@ -144,8 +146,9 @@ def analyze(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False,
     top_n = top_n or pool_size(len(df))
     FP, FC, _, _ = scoring.prepare_factors(df, defaults, now_year, open_only)
     per, summary = monte_carlo(FP, FC, w_p, w_c, top_n, n_runs, spread, seed)
-    by_factor, falls = drop_one(FP, FC, w_p, w_c, top_n)
-    per["stability"] = per["in_top_share"].map(stability_label)
-    per["depends_on"] = [", ".join(ALL_LABELS.get(k, k) for k in falls.columns[row]) for row in falls.to_numpy()]
+    labels = scoring.labels(lang)
+    by_factor, falls = drop_one(FP, FC, w_p, w_c, top_n, labels)
+    per["stability"] = per["in_top_share"].map(lambda sh: stability_label(sh, lang))
+    per["depends_on"] = [", ".join(labels.get(k, k) for k in falls.columns[row]) for row in falls.to_numpy()]
     return {"per_segment": per, "summary": summary, "by_factor": by_factor,
             "top_n": top_n, "n_runs": n_runs, "spread": spread}

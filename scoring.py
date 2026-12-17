@@ -28,6 +28,24 @@ P_LABELS = {
 C_LABELS = {"river": "Близость реки", "wetland": "Близость болота", "ndwi": "Вода и заболоченность (спутник, NDWI)",
             "flow": "Путь разлива до реки (по рельефу)"}
 
+# Английские названия факторов (интерфейс на английском: ?lang=en)
+P_LABELS_EN = {
+    "age": "Pipe age", "pressure": "Pressure", "ecp": "No cathodic protection",
+    "insp": "Time since last inspection", "corrosion": "Corrosion rate",
+    "incidents": "Incident history", "repairs": "Repair history",
+    "roads": "Roads / clearings", "slope": "Terrain slope",
+    "soil": "Soil corrosivity", "permafrost": "Permafrost / frost heave",
+    "landslide": "Landslide hazard", "karst": "Karst",
+    "litho": "Geological sensitivity (rock type)", "vtd": "In-line inspection (ILI) defects",
+}
+C_LABELS_EN = {"river": "Proximity to river", "wetland": "Proximity to wetland",
+               "ndwi": "Water and wetness (satellite, NDWI)", "flow": "Spill path to river (terrain)"}
+
+
+def labels(lang="ru"):
+    """Названия всех факторов (P и C) на нужном языке: ключ фактора -> название."""
+    return {**P_LABELS_EN, **C_LABELS_EN} if lang == "en" else {**P_LABELS, **C_LABELS}
+
 # Веса «возраст» и «давление» поправлены по проверке на реальных разливах Альберты (ml/results/README.md):
 # давление по паспорту оказалось не признаком риска (трубы с высоким расчётным давлением MAOP ломаются реже),
 # поэтому его вес снижен с 8 до 4. Остальные веса по-прежнему экспертные.
@@ -50,6 +68,8 @@ AGE_PLATEAU_YEARS = 25
 
 CORE_FIELDS = {"age": "pipe_age", "pressure": "pressure_mpa", "ecp": "ecp_flag", "insp": "last_inspection_year"}
 CLASSES = ["низкий", "средний", "высокий", "критический"]
+# Внутри модели классы хранятся по-русски; английские названия только для показа
+CLASSES_EN = {"низкий": "low", "средний": "medium", "высокий": "high", "критический": "critical"}
 
 # Пороги уровней 1–5 для P и C (шкала 0–100).
 LEVEL_THRESHOLDS = [20, 40, 60, 80]
@@ -66,6 +86,13 @@ LITHO_RU = {
     "pa": "кислые плутонические", "pi": "средние плутонические", "pb": "основные плутонические",
     "va": "кислые вулканические", "vi": "средние вулканические", "vb": "основные вулканические",
     "py": "пирокластические", "wb": "водоём", "ig": "лёд",
+}
+LITHO_EN = {
+    "su": "unconsolidated sediments", "ss": "siliciclastic sedimentary rocks", "sm": "mixed sedimentary rocks",
+    "sc": "carbonate rocks", "ev": "evaporites (salt, gypsum)", "mt": "metamorphic rocks",
+    "pa": "acid plutonic", "pi": "intermediate plutonic", "pb": "basic plutonic",
+    "va": "acid volcanic", "vi": "intermediate volcanic", "vb": "basic volcanic",
+    "py": "pyroclastics", "wb": "water body", "ig": "ice",
 }
 
 
@@ -179,11 +206,12 @@ def risk_from_factors(FP, FC, w_p, w_c):
     return P * C / 100
 
 
-def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False):
+def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False, lang="ru"):
     """
     df: таблица сегментов (колонки слоёв и опциональные колонки паспорта; NaN = нет данных).
     defaults: {"pipe_age", "pressure_mpa", "ecp_flag", "last_inspection_year"} — допущения.
     open_only: True = факторы паспорта трубы исключаются полностью (рейтинг только по открытым данным).
+    lang: язык текстовых причин ("ru" по умолчанию или "en"); на числа не влияет.
     Возвращает (out, contrib_P, contrib_C); out индексирован как df.
     """
     now_year = now_year or pd.Timestamp.now().year
@@ -253,6 +281,40 @@ def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False):
             "vtd": f"по ВТД: дефектов {num(r, 'vtd_defect_count'):.0f}, макс. потеря стенки {num(r, 'vtd_max_depth_pct'):.0f}%",
         }
 
+    def text_p_en(r):
+        d_road = num(r, "dist_to_road_m")
+        return {
+            "age": f"pipe age {num(r, 'pipe_age'):.0f} years",
+            "pressure": (f"pressure {num(r, 'pressure_mpa'):.1f} MPa ({num(r, 'pressure_mpa') / num(r, 'maop_mpa') * 100:.0f}% of MAOP)"
+                         if num(r, "maop_mpa", 0) > 0 else f"pressure {num(r, 'pressure_mpa'):.1f} MPa"),
+            "ecp": "no cathodic protection",
+            "insp": f"last inspected in {num(r, 'last_inspection_year'):.0f}",
+            "corrosion": f"corrosion {num(r, 'corrosion_rate_mm_year'):.2f} mm/yr",
+            "incidents": f"past incidents: {num(r, 'incidents_count'):.0f}",
+            "repairs": f"repairs: {num(r, 'repairs_count'):.0f}",
+            "roads": ("crosses a road/clearing" if num(r, "road_crossings", 0) > 0
+                      else f"road {d_road:.0f} m away"),
+            "slope": f"slope {num(r, 'slope_deg'):.0f}°",
+            "soil": f"corrosive soil (pH {num(r, 'soil_ph'):.1f}, clay {num(r, 'soil_clay_pct'):.0f}%)",
+            "permafrost": f"permafrost probability {num(r, 'permafrost_prob') * 100:.0f}%",
+            "landslide": "elevated landslide hazard",
+            "karst": "karst area",
+            "litho": f"rocks: {LITHO_EN.get(str(r.get('lithology_class', '')).strip().lower(), r.get('lithology_class', ''))}",
+            "vtd": f"ILI: {num(r, 'vtd_defect_count'):.0f} defects, max wall loss {num(r, 'vtd_max_depth_pct'):.0f}%",
+        }
+
+    def text_c_en(r):
+        return {
+            "river": ("segment crosses a river" if num(r, "dist_to_river_m") < 1
+                      else f"river {num(r, 'dist_to_river_m'):.0f} m away"),
+            "wetland": ("segment runs through a wetland" if num(r, "dist_to_wetland_m") < 1
+                        else f"wetland {num(r, 'dist_to_wetland_m'):.0f} m away"),
+            "ndwi": f"water/wetness from satellite (NDWI {num(r, 'satellite_ndwi'):.2f})",
+            "flow": (("segment next to a river: a spill goes straight into the water" if num(r, "flow_dist_m") < 100
+                      else f"by terrain, a spill reaches the river in {num(r, 'flow_dist_m'):.0f} m")
+                     if num(r, "flow_reaches_river", 0) == 1 else "spill drains into a wetland, does not reach a river"),
+        }
+
     def text_c(r):
         return {
             "river": ("участок пересекает реку" if num(r, "dist_to_river_m") < 1
@@ -268,8 +330,9 @@ def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False):
     def reasons(contrib, r, texts, n):
         top = sorted(contrib.items(), key=lambda kv: kv[1], reverse=True)[:n]
         parts = [f"{texts[k]} (+{v:.0f})" for k, v in top if v >= 2]
-        return "; ".join(parts) if parts else "значимых факторов нет"
+        return "; ".join(parts) if parts else ("no significant factors" if lang == "en" else "значимых факторов нет")
 
-    out["reasons_p"] = [reasons(cp_rows[i], rows[i], text_p(rows[i]), 3) for i in range(len(rows))]
-    out["reasons_c"] = [reasons(cc_rows[i], rows[i], text_c(rows[i]), 2) for i in range(len(rows))]
+    tp, tc = (text_p_en, text_c_en) if lang == "en" else (text_p, text_c)
+    out["reasons_p"] = [reasons(cp_rows[i], rows[i], tp(rows[i]), 3) for i in range(len(rows))]
+    out["reasons_c"] = [reasons(cc_rows[i], rows[i], tc(rows[i]), 2) for i in range(len(rows))]
     return out, CP, CC
