@@ -7,3 +7,5 @@ pyproj==3.8.0
 shapely==2.2.0
 requests==2.34.2
 certifi==2026.11.20
+pyarrow==26.0.1      # 0b_download_overture.py (Overture Maps на Amazon S3)
+mgrs==1.7.1          # 2c_sentinel_aws.py (номера плиток Sentinel-2)
