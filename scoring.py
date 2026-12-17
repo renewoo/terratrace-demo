@@ -255,10 +255,13 @@ def compute(df, defaults, w_p=None, w_c=None, now_year=None, open_only=False):
 
     def text_c(r):
         return {
-            "river": f"река в {num(r, 'dist_to_river_m'):.0f} м",
-            "wetland": f"болото в {num(r, 'dist_to_wetland_m'):.0f} м",
+            "river": ("участок пересекает реку" if num(r, "dist_to_river_m") < 1
+                      else f"река в {num(r, 'dist_to_river_m'):.0f} м"),
+            "wetland": ("участок проходит по болоту" if num(r, "dist_to_wetland_m") < 1
+                        else f"болото в {num(r, 'dist_to_wetland_m'):.0f} м"),
             "ndwi": f"вода/заболоченность по спутнику (NDWI {num(r, 'satellite_ndwi'):.2f})",
-            "flow": (f"по рельефу разлив дойдёт до реки за {num(r, 'flow_dist_m'):.0f} м"
+            "flow": (("участок у реки: разлив сразу попадает в воду" if num(r, "flow_dist_m") < 100
+                      else f"по рельефу разлив дойдёт до реки за {num(r, 'flow_dist_m'):.0f} м")
                      if num(r, "flow_reaches_river", 0) == 1 else "разлив стекает в болото, до реки не доходит"),
         }
 

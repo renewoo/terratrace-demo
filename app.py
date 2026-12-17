@@ -315,6 +315,8 @@ if has_demo:
     st.error("⚠️ ДЕМО-ДАННЫЕ: возраст, давление, ЭХЗ и результаты ВТД в этом паспорте вымышленные. "
              "Они показывают, как платформа работает с данными оператора, и не отражают реальное состояние трубы.")
 avg_q = float(df["data_quality"].mean())
+# В режиме открытых данных data_quality — доля открытых слоёв у сегмента, а не достоверность оценки
+Q_LABEL = "Покрытие открытыми слоями" if OPEN else "Достоверность"
 if not OPEN and avg_q < 50:
     st.warning(f"Достоверность данных низкая (в среднем {avg_q:.0f}%): большая часть внутренних параметров трубы — "
                f"допущения. Ранжирование сейчас отражает в основном внешние факторы.")
@@ -363,7 +365,7 @@ with tab_map:
             tooltip=folium.GeoJsonTooltip(
                 fields=["segment_id", "risk_class", "risk", "P", "C", "data_quality", "reasons_p", "reasons_c"],
                 aliases=["Сегмент", "Класс", "Индекс риска", "Вероятность P", "Последствия C",
-                         "Достоверность, %", "Причины (P)", "Причины (C)"]),
+                         f"{Q_LABEL}, %", "Причины (P)", "Причины (C)"]),
         ).add_to(m)
     folium.LayerControl().add_to(m)
     st_folium(m, height=640, use_container_width=True, returned_objects=[])
@@ -522,18 +524,19 @@ with tab_top:
     top["устойчивость"] = [f"{lab} ({sh:.0%})" for lab, sh in
                            zip(_ps.loc[top.index, "stability"], top["stab_share"])]
     top["держится_на"] = _ps.loc[top.index, "depends_on"].replace("", "—")
+    top["матрица"] = [f"P{lp} × C{lc}" for lp, lc in zip(top["level_p"], top["level_c"])]
     _mid = top.geometry.representative_point()
     top["lat"], top["lon"] = _mid.y.round(6), _mid.x.round(6)
     top["yandex_maps"] = [f"https://yandex.ru/maps/?pt={lo},{la}&z=15&l=sat,skl"
                           for la, lo in zip(top["lat"], top["lon"])]
-    out_t = top[["segment_id", "n_seg", "lat", "lon", "risk", "risk_class", "P", "C", "data_quality",
+    out_t = top[["segment_id", "n_seg", "lat", "lon", "risk", "risk_class", "матрица", "P", "C", "data_quality",
                  "reasons_p", "reasons_c", "устойчивость", "держится_на", "yandex_maps"]].rename(columns={
-                     "n_seg": "сегментов_рядом", "risk": "индекс_риска", "risk_class": "класс", "data_quality": "достоверность_%",
+                     "n_seg": "сегментов_рядом", "risk": "индекс_риска", "risk_class": "класс", "data_quality": ("покрытие_открытыми_слоями_%" if OPEN else "достоверность_%"),
                      "reasons_p": "причины_вероятность", "reasons_c": "причины_последствия"})
     if has_demo:
         st.warning("Демо: причины, связанные с возрастом, ЭХЗ, коррозией и ВТД, основаны на вымышленных "
                    "данных паспорта.")
-    st.dataframe(out_t[["segment_id", "сегментов_рядом", "индекс_риска", "класс", "P", "C", "устойчивость",
+    st.dataframe(out_t[["segment_id", "сегментов_рядом", "индекс_риска", "класс", "матрица", "P", "C", "устойчивость",
                         "держится_на", "причины_вероятность", "причины_последствия", "yandex_maps"]], hide_index=True,
                  column_config={"yandex_maps": st.column_config.LinkColumn("Карта", display_text="открыть"),
                                 "устойчивость": st.column_config.TextColumn(
@@ -547,7 +550,9 @@ with tab_top:
                                 "причины_последствия": st.column_config.TextColumn("Причины (последствия)", width="large")})
     st.caption("Соседние километры с высоким индексом объединены: показан самый рискованный сегмент, "
                "в колонке «сегментов_рядом» — сколько сегментов из 10% самых рискованных лежат рядом (в пределах 300 м). "
-               "Координаты и достоверность — в файлах CSV и Excel.")
+               f"Координаты и {Q_LABEL.lower()} — в файлах CSV и Excel. "
+               "Порядок — по индексу риска (P × C / 100), а класс — по ячейке матрицы 5×5 (уровни P и C): "
+               "участок с P или C чуть ниже порога уровня может стоять выше по индексу, но получить класс ниже.")
 
     with st.expander("Насколько рейтинг зависит от весов"):
         _sm, _n = _stab["summary"], _stab["top_n"]
@@ -586,9 +591,13 @@ with tab_top:
     sel = st.selectbox("Сегмент", top["segment_id"].tolist())
     pos = int(np.where(df["segment_id"].values == sel)[0][0])
     r = df.iloc[pos]
-    st.write(f"**{r['risk_class'].capitalize()} класс**, индекс риска {r['risk']:.0f} "
-             f"(вероятность P = {r['P']:.0f}, последствия C = {r['C']:.0f}). "
-             f"Достоверность данных: {r['data_quality']:.0f}%.")
+    _p_thr = [round(t * (scoring.P_OPEN_SCALE if OPEN else 1)) for t in scoring.LEVEL_THRESHOLDS]
+    st.write(f"**{r['risk_class'].capitalize()} класс** (ячейка матрицы P{r['level_p']} × C{r['level_c']}), "
+             f"индекс риска {r['risk']:.1f} "
+             f"(вероятность P = {r['P']:.1f}, последствия C = {r['C']:.1f}). "
+             f"{Q_LABEL + (' данных' if not OPEN else '')}: {r['data_quality']:.0f}%.")
+    st.caption(f"Пороги уровней P: {' / '.join(map(str, _p_thr))}; пороги уровней C: "
+               f"{' / '.join(map(str, scoring.LEVEL_THRESHOLDS))}.")
     b1, b2 = st.columns(2)
     with b1:
         st.caption("Что повышает вероятность отказа (вклад в P, баллы)")
@@ -614,7 +623,8 @@ with tab_top:
     _litho_txt = ("нет данных" if _litho is None or pd.isna(_litho)
                   else scoring.LITHO_RU.get(str(_litho).strip().lower(), str(_litho)))
     _flow_txt = ("нет данных" if pd.isna(r.get("flow_reaches_river"))
-                 else (f"{_fmt(r.get('flow_dist_m'))} м до реки" if r.get("flow_reaches_river") == 1
+                 else (("у реки: разлив сразу в воду" if r.get("flow_dist_m") < 100 else f"{_fmt(r.get('flow_dist_m'))} м до реки")
+                        if r.get("flow_reaches_river") == 1
                        else "до реки в пределах 5 км не доходит"))
     _rows = [
         ("Вещество в трубе", _fmt(r.get("substance"), "{}"), "OpenStreetMap"),
@@ -664,6 +674,7 @@ with tab_top:
                 _limits.append("ДЕМО: возраст, давление, ЭХЗ и результаты ВТД в этом расчёте вымышленные.")
             _info = {"segment_id": sel, "region": region_label(r["region"]), "risk_class": r["risk_class"],
                      "risk": r["risk"], "P": r["P"], "C": r["C"], "data_quality": r["data_quality"],
+                     "level_p": int(r["level_p"]), "level_c": int(r["level_c"]),
                      "reasons_p": r["reasons_p"], "reasons_c": r["reasons_c"], "mode_text": "Режим расчёта: " + mode}
             _pdf = report.build_report(_info, CP.iloc[pos], CC.iloc[pos], ALL_LABELS, _rows, geom_parts(r.geometry),
                                        [(v, k) for k, v in _nl.items()], _fl, CLASS_COLORS, ROOT / "assets", _limits)
