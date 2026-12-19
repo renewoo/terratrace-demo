@@ -1,5 +1,6 @@
 import base64
 import io
+import math
 from datetime import datetime
 from pathlib import Path
 
@@ -35,7 +36,10 @@ header[data-testid="stHeader"] {background: transparent;}
 [data-testid="stMetricValue"] {font-family: 'Manrope', sans-serif !important; font-weight: 800;}
 [data-testid="stExpander"] {border: 1px solid rgba(186,245,67,.28); border-radius: 12px;}
 [data-testid="stAlert"] {border-radius: 12px;}
-button[role="tab"][aria-selected="true"] p {color: var(--tt-lime) !important;}
+[data-testid="stTab"] {padding: 10px 14px 12px !important;}
+[data-testid="stTab"] p {font-size: 1.12rem !important; font-weight: 600 !important;}
+[data-testid="stTab"][aria-selected="true"] p {color: var(--tt-lime) !important;}
+.st-key-region label p {font-size: 1.05rem !important;}
 [data-baseweb="tag"] {background-color: #141A0F !important; border: 1px solid rgba(186,245,67,.55) !important;
                       border-radius: 8px !important;}
 [data-baseweb="tag"], [data-baseweb="tag"] * {color: #F2F5EE !important;}
@@ -92,10 +96,24 @@ OSM_TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 ESRI_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
 
 
-def make_map(default="osm", max_zoom=18):
+def map_view(bounds, width=900, height=560, max_zoom=16):
+    """Центр и масштаб, при которых участок [запад, юг, восток, север] целиком помещается в окно карты.
+    Считаем сами, а не через fit_bounds: карта на скрытой вкладке строится с окном нулевого размера,
+    и fit_bounds тогда отдаляет её до всего мира (так было на вкладке «Геология»)."""
+    w, s_, e, n = (float(v) for v in bounds)
+    merc = lambda lat: math.log(math.tan(math.pi / 4 + math.radians(lat) / 2))
+    dx = max((e - w) / 360, 1e-6)
+    dy = max((merc(n) - merc(s_)) / (2 * math.pi), 1e-6)
+    zoom = math.floor(math.log2(min(width * 0.85 / 256 / dx, height * 0.85 / 256 / dy)))
+    return [(s_ + n) / 2, (w + e) / 2], int(min(max(zoom, 3), max_zoom))
+
+
+def make_map(default="osm", max_zoom=18, bounds=None, height=560):
     """Карта с двумя подложками: обычная (OSM) и спутник. Первая в списке показывается по умолчанию.
-    max_zoom — потолок приближения (у спутника Esri дальше определённого масштаба серый фон «нет данных»)."""
-    m = folium.Map(tiles=None, max_zoom=max_zoom)
+    max_zoom — потолок приближения (у спутника Esri дальше определённого масштаба серый фон «нет данных»).
+    bounds — какой участок показать сразу при открытии."""
+    center, zoom = map_view(bounds, height=height, max_zoom=min(max_zoom, 16)) if bounds is not None else ([60, 55], 4)
+    m = folium.Map(location=center, zoom_start=zoom, tiles=None, max_zoom=max_zoom, world_copy_jump=False)
     # Убираем флаг в подписи «Leaflet» (подписи OpenStreetMap и Esri остаются: их требует лицензия)
     m.get_root().header.add_child(folium.Element("<style>.leaflet-attribution-flag {display: none !important;}</style>"))
     layers = {
@@ -227,29 +245,15 @@ else:
     _brand.markdown('<div class="tt-brand">Terra<span>Trace</span></div>', unsafe_allow_html=True)
 _brand.caption(T("Приоритизация инспекций трубопроводов: вероятность отказа × тяжесть последствий для среды",
                  "Pipeline inspection prioritisation: failure probability × environmental consequence severity"))
+# Газопроводы не показываем: при утечке газа нефтяного разлива нет, а модель последствий C — про разлив.
 if "substance" in g.columns:
-    _subs = sorted(g["substance"].dropna().unique())
-    _pick = sidebar_checks(T("Вещество в трубе", "Pipeline product"), _subs, [s for s in _subs if s != "газ"],
-                           fmt=substance_label, key="sub",
-                           help=T("Газ скрыт по умолчанию: при утечке газа нефтяного разлива нет.",
-                                  "Gas is hidden by default: a gas leak causes no oil spill."))
-    g = g[g["substance"].isin(_pick) | g["substance"].isna()].reset_index(drop=True)
-    if len(g) == 0:
-        st.warning(T("Выберите хотя бы одно вещество в боковой панели.", "Select at least one product in the sidebar."))
-        st.stop()
-_regions = sorted(g["region"].dropna().unique())
-if len(_regions) > 1:
-    _sel = sidebar_checks(T("Территории", "Areas"), _regions, _regions, fmt=region_label, key="reg")
-    g = g[g["region"].isin(_sel)].reset_index(drop=True)
-    if len(g) == 0:
-        st.warning(T("Выберите хотя бы одну территорию в боковой панели.", "Select at least one area in the sidebar."))
-        st.stop()
+    g = g[g["substance"].ne("газ") | g["substance"].isna()].reset_index(drop=True)
+REGIONS = sorted(g["region"].dropna().unique())
 
 MODES = {
     "open": T("Только открытые данные (без паспорта трубы)", "Open data only (no pipe records)"),
-    "demo": T("Демо-паспорт (вымышленные данные)", "Demo pipe records (fictional data)"),
-    "sim": T("Симуляция (ползунки)", "Simulation (sliders)"),
-    "passport": T("Паспорт трубы (CSV / Excel)", "Operator pipe records (CSV / Excel)"),
+    "demo": T("Демо-паспорт (пример данных оператора, вымышленный)", "Demo pipe records (example operator data, fictional)"),
+    "passport": T("Загрузить свой паспорт трубы (CSV / Excel)", "Upload your pipe records (CSV / Excel)"),
 }
 MODE = st.sidebar.radio(T("Внутренние данные трубы", "Pipe internal data"), list(MODES), format_func=MODES.get,
                         help=T("В первом режиме возраст, давление, ЭХЗ, коррозия, ремонты, аварии и ВТД не "
@@ -258,18 +262,17 @@ MODE = st.sidebar.radio(T("Внутренние данные трубы", "Pipe 
                                "and in-line inspection are not used at all: the ranking uses open data only."))
 mode = MODES[MODE]
 OPEN = MODE == "open"
-if OPEN:
-    defaults = {"pipe_age": 25, "pressure_mpa": 5.5, "ecp_flag": True, "last_inspection_year": NOW_YEAR - 5}
-else:
-    if EN:
-        st.sidebar.markdown("**Assumptions" + (" for segments without records" if MODE in ("passport", "demo") else "") + "**")
-    else:
-        st.sidebar.markdown("**Допущения" + (" для сегментов без паспорта" if MODE in ("passport", "demo") else "") + "**")
-    d_age = st.sidebar.slider(T("Возраст трубы, лет", "Pipe age, years"), 0, 60, 25, key="d_age")
-    d_pres = st.sidebar.slider(T("Рабочее давление, МПа", "Operating pressure, MPa"), 1.0, 10.0, 5.5, 0.1, key="d_pres")
-    d_ecp = st.sidebar.checkbox(T("Есть электрохимзащита (ЭХЗ)", "Cathodic protection present"), value=True, key="d_ecp")
-    d_insp = st.sidebar.slider(T("Год последнего обследования", "Year of last inspection"), 2000, NOW_YEAR, NOW_YEAR - 5,
-                               key="d_insp")
+# Допущения для участков, которых нет в паспорте. Демо-паспорт покрывает все участки, поэтому ползунки
+# нужны только при загрузке своего файла: там они задают значения для участков, которых в файле нет.
+defaults = {"pipe_age": 25, "pressure_mpa": 5.5, "ecp_flag": True, "last_inspection_year": NOW_YEAR - 5}
+if MODE == "passport":
+    with st.sidebar.expander(T("Значения для участков, которых нет в файле", "Values for segments missing from the file")):
+        d_age = st.slider(T("Возраст трубы, лет", "Pipe age, years"), 0, 60, 25, key="d_age")
+        # Рабочее давление нефтепроводов около 5–12 МПа, у промысловых труб бывает ниже, поэтому от 2
+        d_pres = st.slider(T("Рабочее давление, МПа", "Operating pressure, MPa"), 2.0, 12.0, 5.5, 0.1, key="d_pres")
+        d_ecp = st.checkbox(T("Есть электрохимзащита (ЭХЗ)", "Cathodic protection present"), value=True, key="d_ecp")
+        d_insp = st.slider(T("Год последнего обследования", "Year of last inspection"), 2000, NOW_YEAR, NOW_YEAR - 5,
+                           key="d_insp")
     defaults = {"pipe_age": d_age, "pressure_mpa": d_pres, "ecp_flag": d_ecp, "last_inspection_year": d_insp}
 
 passport = None
@@ -346,11 +349,8 @@ has_demo = (not OPEN and "is_demo" in df.columns
 
 # ------------------------------------------------------------------ шапка
 st.markdown(hero_html(LANG), unsafe_allow_html=True)
-if not OPEN:
-    st.caption(T("Демонстрационный прототип. Внутренние данные трубы — допущения, пока не загружен паспорт оператора.",
-                 "Demo prototype. Internal pipe data are assumptions until operator records are uploaded."))
-_sat = [region_label(r) for r in sorted(g["region"].dropna().unique())
-        if "satellite_ndwi" in g.columns and g.loc[g["region"] == r, "satellite_ndwi"].notna().any()]
+_sat = [region_label(r) for r in REGIONS
+        if "satellite_ndwi" in df.columns and df.loc[df["region"] == r, "satellite_ndwi"].notna().any()]
 _sat_txt = ", ".join(_sat) if _sat else T("нет", "none")
 with st.expander(T("О прототипе: что здесь настоящее, а что демо", "About the prototype: what is real and what is demo")):
     st.markdown(f"""
@@ -360,7 +360,7 @@ with st.expander(T("О прототипе: что здесь настоящее,
 
 **What the index shows:** a relative order of segments for prioritising inspections. It is not a probability of failure and not leak detection: the weights are expert-set and have not yet been validated against real incidents.
 
-**Which pipelines are shown:** by default crude oil, oil products and pipelines with no product specified. Gas can be turned on in the sidebar.
+**Which pipelines are shown:** crude oil, oil products and pipelines with no product specified. Gas pipelines are not shown: a gas leak causes no oil spill.
 """ if EN else f"""
 **Настоящее (открытые данные):** трассы трубопроводов (OpenStreetMap, карта неполная), реки и болота, дороги, рельеф (Copernicus DEM), снимки Sentinel-2 (вода и заболоченность; есть для: {_sat_txt}), грунты (SoilGrids), литология (GLiM), мерзлота, оползни, карст.
 
@@ -368,37 +368,38 @@ with st.expander(T("О прототипе: что здесь настоящее,
 
 **Что показывает индекс:** относительный порядок участков для приоритизации инспекций. Это не вероятность аварии и не обнаружение утечек: веса экспертные, проверки на реальных авариях пока нет.
 
-**Какие трубы показаны:** по умолчанию нефть, нефтепродукты и трубы без указания вещества. Газ можно включить в боковой панели.
+**Какие трубы показаны:** нефть, нефтепродукты и трубы без указания вещества. Газопроводы не показаны: при утечке газа нефтяного разлива нет.
 """)
 
-if passport is not None:
-    st.success(T(f"{'Демо-паспорт' if MODE == 'demo' else 'Паспорт'}: данные найдены для {matched} "
-                 f"из {len(df)} сегментов. Для остальных используются допущения из боковой панели.",
-                 f"{'Demo records' if MODE == 'demo' else 'Pipe records'}: data found for {matched} "
-                 f"of {len(df)} segments. The rest use the assumptions from the sidebar."))
-if has_demo:
-    st.error(T("⚠️ ДЕМО-ДАННЫЕ: возраст, давление, ЭХЗ и результаты ВТД в этом паспорте вымышленные. "
-               "Они показывают, как платформа работает с данными оператора, и не отражают реальное состояние трубы.",
-               "⚠️ DEMO DATA: age, pressure, cathodic protection and in-line inspection results in these records are "
-               "fictional. They show how the platform works with operator data and do not reflect a real pipe."))
+# Один выбор территории на всё приложение: карта, матрица, геология, сток и топ-20 показывают её.
+# Рейтинг всё равно строится внутри одной территории (наборы слоёв у территорий разные).
+REGION = st.radio(T("Территория", "Area"), REGIONS, horizontal=True, format_func=region_label, key="region",
+                  index=REGIONS.index("perm") if "perm" in REGIONS else 0)
+_in = (df["region"] == REGION).to_numpy()
+df, CP, CC = df[_in], CP[_in], CC[_in]
+
+# Все предупреждения в одном контейнере: так элементы ниже не сдвигаются при смене режима,
+# и во время пересчёта на экране не остаётся вторая (старая) копия цифр и вкладок.
+_notes = st.container()
 avg_q = float(df["data_quality"].mean())
 # В режиме открытых данных data_quality — доля открытых слоёв у сегмента, а не достоверность оценки
 Q_LABEL = (T("Покрытие открытыми слоями", "Open-layer coverage") if OPEN else T("Достоверность", "Data confidence"))
-if not OPEN and avg_q < 50:
-    st.warning(T(f"Достоверность данных низкая (в среднем {avg_q:.0f}%): большая часть внутренних параметров трубы — "
-                 f"допущения. Ранжирование сейчас отражает в основном внешние факторы.",
-                 f"Data confidence is low (average {avg_q:.0f}%): most internal pipe parameters are assumptions. "
-                 f"The ranking currently reflects mainly external factors."))
-
-if OPEN:
-    _segs = f"{len(df):,}".replace(",", " ")
-    st.markdown(
-        '<div class="tt-status"><span class="tt-dot"></span>'
-        + T(f'Демонстрационный прототип · только открытые данные (параметры трубы не используются) · территорий: {df["region"].nunique()} · сегментов: {_segs} · '
-            f'спутниковый слой (Sentinel-2): {_sat_txt}',
-            f'Demo prototype · open data only (pipe parameters not used) · areas: {df["region"].nunique()} · segments: {_segs} · '
-            f'satellite layer (Sentinel-2): {_sat_txt}')
-        + '</div>', unsafe_allow_html=True)
+with _notes:
+    if has_demo:
+        st.warning(T("Демо: возраст, давление, ЭХЗ и результаты ВТД вымышленные. Они показывают, как платформа "
+                     "работает с данными оператора, и не отражают реальное состояние трубы.",
+                     "Demo: age, pressure, cathodic protection and in-line inspection results are fictional. They show "
+                     "how the platform works with operator data and do not reflect a real pipe."), icon="⚠️")
+    elif MODE == "passport" and passport is not None:
+        st.success(T(f"Паспорт: данные найдены для {matched} из {len(g)} сегментов. Для остальных используются "
+                     f"значения из боковой панели.",
+                     f"Pipe records: data found for {matched} of {len(g)} segments. The rest use the values from "
+                     f"the sidebar."))
+        if avg_q < 50:
+            st.warning(T(f"Достоверность данных низкая (в среднем {avg_q:.0f}%): большая часть внутренних параметров "
+                         f"трубы — допущения. Ранжирование сейчас отражает в основном внешние факторы.",
+                         f"Data confidence is low (average {avg_q:.0f}%): most internal pipe parameters are "
+                         f"assumptions. The ranking currently reflects mainly external factors."))
 
 c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric(T("Сегментов", "Segments"), f"{len(df):,}".replace(",", " "))
@@ -428,13 +429,7 @@ with tab_map:
                   ["segment_id", "risk_class", "risk", "P", "C", "data_quality", "reasons_p", "reasons_c",
                    "color", "geometry"]].copy()
     view["risk_class"] = view["risk_class"].map(cls_label)
-    _focus = st.radio(T("Показать на карте", "Show on map"), ["__all__"] + sorted(df["region"].unique()),
-                      index=1 if df["region"].nunique() > 1 else 0, horizontal=True,
-                      format_func=lambda r: T("Все территории", "All areas") if r == "__all__" else region_label(r))
-    _sub = df if _focus == "__all__" else df[df["region"] == _focus]
-    b = _sub.total_bounds
-    m = make_map("osm")   # тёмная подложка CARTO убрана: она стала требовать ключ (надпись «API KEY REQUIRED»)
-    m.fit_bounds([[b[1], b[0]], [b[3], b[2]]])
+    m = make_map("osm", bounds=df.total_bounds, height=640)   # тёмная подложка CARTO убрана: она требует ключ
 
     if len(view):
         folium.GeoJson(
@@ -454,10 +449,8 @@ with tab_map:
     _lg = "".join(f'<span class="tt-leg"><i style="background:{CLASS_COLORS[c]}"></i>{cls_label(c)}</span>'
                   for c in ["критический", "высокий", "средний", "низкий"])
     st.markdown(f'<div>{_lg}<span class="tt-hint">'
-                + T('Наведите курсор на участок, чтобы увидеть причины. '
-                    'Подложку (OSM или спутник) можно переключить в меню слоёв справа вверху.',
-                    'Hover over a segment to see the reasons. '
-                    'Switch the base map (OSM or satellite) in the layer menu at the top right.')
+                + T('Наведите на участок, чтобы увидеть причины. Спутник: кнопка слоёв справа вверху.',
+                    'Hover over a segment to see the reasons. Satellite: layer button at the top right.')
                 + '</span></div>', unsafe_allow_html=True)
 
 # ------------------------------------------------------------------ матрица
@@ -485,16 +478,6 @@ with tab_matrix:
 
 # ------------------------------------------------------------------ геология
 with tab_geo:
-    st.markdown(T("Геологические слои — **внешние причины коррозии и механических повреждений**. "
-                  "Выбирайте слой и смотрите, какие участки трассы он подсвечивает.",
-                  "Geological layers are **external causes of corrosion and mechanical damage**. "
-                  "Pick a layer to see which parts of the route it highlights."))
-    cov = []
-    for name, col_name in GEO_LAYERS.items():
-        n_ok = int(df[col_name].notna().sum()) if col_name in df.columns else 0
-        cov.append({T("Слой", "Layer"): name, T("Сегментов с данными", "Segments with data"): n_ok,
-                    T("Покрытие, %", "Coverage, %"): round(100 * n_ok / len(df))})
-    st.dataframe(pd.DataFrame(cov), hide_index=True)
     avail = [k for k, c in GEO_LAYERS.items() if c in df.columns and df[c].notna().any()]
     if not avail:
         st.info(T("Геологических данных пока нет. Запустите в терминале: python 4_geology.py",
@@ -506,49 +489,49 @@ with tab_geo:
         gv["color"] = ["#9e9e9e" if pd.isna(v) else LEVEL_COLORS[int(np.digitize(v, [.2, .4, .6, .8])) + 1]
                        for v in gv[col]]
         gv[col] = gv[col].round(2)
-        bb = _sub.total_bounds
-        mg = make_map("osm")
-        mg.fit_bounds([[bb[1], bb[0]], [bb[3], bb[2]]])
+        mg = make_map("osm", bounds=df.total_bounds, height=560)
         folium.GeoJson(gv, style_function=lambda ft: {"color": ft["properties"]["color"], "weight": 5, "opacity": 0.9},
                        tooltip=folium.GeoJsonTooltip(fields=["segment_id", col], aliases=[T("Сегмент", "Segment"), layer])).add_to(mg)
         folium.LayerControl().add_to(mg)
         st_folium(mg, height=560, use_container_width=True, returned_objects=[], key="geo_map")
-        st.caption(T("🟥 высокая опасность  🟩 низкая  ⬜ нет данных. Шкала 0–1: чем выше, тем сильнее фактор "
-                     "повышает вероятность отказа.",
-                     "🟥 high hazard  🟩 low  ⬜ no data. Scale 0–1: the higher, the more the factor raises "
-                     "failure probability."))
-    if "geology_sources" in df.columns:
-        _src = [s for s in df["geology_sources"].dropna().unique() if s != "нет"]
-        if EN:
-            _src_en = {"грунт:": "soil:", "мерзлота:": "permafrost:", "оползни:": "landslides:", "карст:": "karst:",
-                       "литология:": "lithology:", "колонка": "column", " м;": " m;"}
-            for _a, _b in _src_en.items():
-                _src = [x.replace(_a, _b) for x in _src]
-        if _src:
-            st.caption(T("Источники (по территориям): ", "Sources (by area): ") + " | ".join(_src))
+        _gl = "".join(f'<span class="tt-leg"><i style="background:{c}"></i>{t}</span>' for c, t in
+                      [(LEVEL_COLORS[5], T("высокая опасность", "high hazard")), (LEVEL_COLORS[3], T("средняя", "medium")),
+                       (LEVEL_COLORS[1], T("низкая", "low")), ("#9e9e9e", T("нет данных", "no data"))])
+        st.markdown(f"<div>{_gl}</div>", unsafe_allow_html=True)
+    with st.expander(T("Подробнее: что это за слои, покрытие и источники", "More: what these layers are, coverage and sources")):
+        st.markdown(T("Геологические слои — **внешние причины коррозии и механических повреждений**. "
+                      "Шкала 0–1: чем выше, тем сильнее фактор повышает вероятность отказа.",
+                      "Geological layers are **external causes of corrosion and mechanical damage**. "
+                      "Scale 0–1: the higher, the more the factor raises failure probability."))
+        cov = []
+        for name, col_name in GEO_LAYERS.items():
+            n_ok = int(df[col_name].notna().sum()) if col_name in df.columns else 0
+            cov.append({T("Слой", "Layer"): name, T("Сегментов с данными", "Segments with data"): n_ok,
+                        T("Покрытие, %", "Coverage, %"): round(100 * n_ok / len(df))})
+        st.dataframe(pd.DataFrame(cov), hide_index=True)
+        if "geology_sources" in df.columns:
+            _src = [s for s in df["geology_sources"].dropna().unique() if s != "нет"]
+            if EN:
+                _src_en = {"грунт:": "soil:", "мерзлота:": "permafrost:", "оползни:": "landslides:", "карст:": "karst:",
+                           "литология:": "lithology:", "колонка": "column", " м;": " m;"}
+                for _a, _b in _src_en.items():
+                    _src = [x.replace(_a, _b) for x in _src]
+            if _src:
+                st.caption(T("Источники: ", "Sources: ") + " | ".join(_src))
 
 # ------------------------------------------------------------------ сток разлива
 with tab_flow:
-    st.markdown(T("**Куда потечёт нефть при утечке.** По рельефу (Copernicus DEM) для каждого сегмента строится путь "
-                  "самого крутого спуска и проверяется, дойдёт ли поток до реки. Чем короче путь до воды, "
-                  "тем тяжелее последствия.",
-                  "**Where oil will flow in a leak.** For each segment, the steepest-descent path is traced over the "
-                  "terrain (Copernicus DEM) to check whether the flow reaches a river. The shorter the path to water, "
-                  "the more severe the consequences."))
+    st.markdown(T("**Куда потечёт нефть при утечке**", "**Where oil will flow in a leak**"))
     if "flow_reaches_river" not in df.columns or not df["flow_reaches_river"].notna().any():
         st.info(T("Данных стока пока нет. Запустите в терминале: python 6_hydrology.py",
                   "No spill-path data yet. Run in a terminal: python 6_hydrology.py"))
     else:
-        _fr = st.radio(T("Территория", "Area"), sorted(df["region"].unique()), horizontal=True,
-                       format_func=region_label, key="flow_region")
-        _fd = df[df["region"] == _fr]
+        _fd = df
         n_ok = int(_fd["flow_reaches_river"].fillna(0).sum())
-        a1, a2, a3 = st.columns(3)
-        a1.metric(T("Разлив доходит до реки", "Spill reaches a river"), T(f"{n_ok} из {len(_fd)}", f"{n_ok} of {len(_fd)}"))
         near = _fd.loc[_fd["flow_reaches_river"] == 1, "flow_dist_m"]
-        a2.metric(T("Медианный путь до реки", "Median path to river"),
-                  f"{near.median():.0f} {T('м', 'm')}" if len(near) else "—")
-        a3.metric(T("Путь проходит по болоту", "Path crosses a wetland"), int(_fd["flow_via_wetland"].fillna(0).sum()))
+        a1, a2 = st.columns(2)
+        a1.metric(T("Разлив доходит до реки", "Spill reaches a river"), T(f"{n_ok} из {len(_fd)}", f"{n_ok} of {len(_fd)}"))
+        a2.metric(T("Путь проходит по болоту", "Path crosses a wetland"), int(_fd["flow_via_wetland"].fillna(0).sum()))
 
         fp = load_paths()
         _cand = _fd[(_fd["flow_reaches_river"] == 1) & (_fd["flow_dist_m"] >= 100)]
@@ -580,35 +563,46 @@ with tab_flow:
                        + (" (стекает в болото)." if _wet else "."),
                        f"**{sid}:** the flow does not reach a river within 5 km"
                        + (" (drains into a wetland)." if _wet else ".")))
-        mf = make_map("osm", max_zoom=16)   # дальше 16 у спутника Esri серый фон: приближение ограничено
-        folium.GeoJson(one[["segment_id", "geometry"]],
-                       style_function=lambda ft: {"color": "#d73027", "weight": 6}).add_to(mf)
+        _fl_map = []   # слои карты: строим после того, как известны границы сегмента и пути
+        _fl_map.append(lambda mf: folium.GeoJson(one[["segment_id", "geometry"]],
+                       style_function=lambda ft: {"color": "#d73027", "weight": 6}).add_to(mf))
         bds = list(one.total_bounds)
         if fp is not None:
             pth = fp[fp["segment_id"] == sid]
             if len(pth):
-                folium.GeoJson(pth[["segment_id", "geometry"]],
-                               style_function=lambda ft: {"color": "#1f78b4", "weight": 4, "dashArray": "6"}).add_to(mf)
+                _fl_map.append(lambda mf: folium.GeoJson(
+                    pth[["segment_id", "geometry"]],
+                    style_function=lambda ft: {"color": "#1f78b4", "weight": 4, "dashArray": "6"}).add_to(mf))
                 pb = pth.total_bounds
                 bds = [min(bds[0], pb[0]), min(bds[1], pb[1]), max(bds[2], pb[2]), max(bds[3], pb[3])]
-        mf.fit_bounds([[bds[1], bds[0]], [bds[3], bds[2]]], padding=(30, 30))
+        mf = make_map("osm", max_zoom=16, bounds=bds, height=520)   # дальше 16 у спутника Esri серый фон
+        for _add in _fl_map:
+            _add(mf)
         folium.LayerControl().add_to(mf)
         st_folium(mf, height=520, use_container_width=True, returned_objects=[], key="flow_map")
-        st.caption(T("🟥 сегмент трубы, 🔵 пунктир — модельный путь разлива. Упрощённая модель: не учитывает объём "
-                     "утечки, вязкость нефти, снег и лёд, канавы и насыпи. Для каждого километра проверяются 5 точек вдоль "
-                     "сегмента, берётся самый короткий путь до реки (оценка «с запасом»). Рельеф усреднён до сетки около 90 м.",
-                     "🟥 pipe segment, 🔵 dashed: modelled spill path. Simplified model: ignores leak volume, oil "
-                     "viscosity, snow and ice, ditches and embankments. Five points along each kilometre are checked and "
-                     "the shortest path to a river is kept (a conservative estimate). Terrain is averaged to a ~90 m grid."))
+        st.markdown('<div><span class="tt-leg"><i style="background:#d73027"></i>' + T("сегмент трубы", "pipe segment")
+                    + '</span><span class="tt-leg"><i style="background:#1f78b4"></i>'
+                    + T("путь разлива (пунктир)", "spill path (dashed)") + '</span></div>', unsafe_allow_html=True)
+        with st.expander(T("Подробнее: как считается путь разлива", "More: how the spill path is computed")):
+            st.markdown(T("По рельефу (Copernicus DEM) для каждого сегмента строится путь самого крутого спуска и "
+                          "проверяется, дойдёт ли поток до реки. Чем короче путь до воды, тем тяжелее последствия.",
+                          "For each segment, the steepest-descent path is traced over the terrain (Copernicus DEM) to "
+                          "check whether the flow reaches a river. The shorter the path to water, the more severe the "
+                          "consequences."))
+            st.markdown(T(f"Медианный путь до реки у участков, где разлив до неё доходит: "
+                          f"**{near.median():.0f} м**." if len(near) else "Медианный путь до реки: нет данных.",
+                          f"Median path to the river for segments whose spill reaches it: "
+                          f"**{near.median():.0f} m**." if len(near) else "Median path to river: no data."))
+            st.caption(T("Упрощённая модель: не учитывает объём утечки, вязкость нефти, снег и лёд, канавы и насыпи. "
+                         "Для каждого километра проверяются 5 точек вдоль сегмента, берётся самый короткий путь до реки "
+                         "(оценка «с запасом»). Рельеф усреднён до сетки около 90 м.",
+                         "Simplified model: ignores leak volume, oil viscosity, snow and ice, ditches and embankments. "
+                         "Five points along each kilometre are checked and the shortest path to a river is kept "
+                         "(a conservative estimate). Terrain is averaged to a ~90 m grid."))
 
 # ------------------------------------------------------------------ топ-20
 with tab_top:
-    _tr = st.radio(T("Территория для рейтинга", "Area for the ranking"), sorted(df["region"].unique()), horizontal=True,
-                   format_func=region_label, key="top_region")
-    st.caption(T("Рейтинг строится внутри одной территории: набор доступных слоёв у территорий разный, "
-                 "поэтому индексы разных территорий напрямую не сравниваются.",
-                 "The ranking is built within one area: areas have different sets of layers, "
-                 "so indices from different areas are not directly comparable."))
+    _tr = REGION
     # Склеиваем соседние участки: берём 100 самых рискованных сегментов, объединяем те, что лежат
     # не дальше 300 м друг от друга, и показываем лучший сегмент из каждой группы.
     cand = df[df["region"] == _tr].nlargest(max(20, min(100, int(0.1 * (df["region"] == _tr).sum()))), "risk").copy()
@@ -686,16 +680,26 @@ with tab_top:
                                     T("Причины (вероятность)", "Reasons (probability)"), width="large"),
                                 _cn["reasons_c"]: st.column_config.TextColumn(
                                     T("Причины (последствия)", "Reasons (consequence)"), width="large")})
-    st.caption(T("Соседние километры с высоким индексом объединены: показан самый рискованный сегмент, "
-                 "в колонке «сегментов_рядом» — сколько сегментов из 10% самых рискованных лежат рядом (в пределах 300 м). "
-                 f"Координаты и {Q_LABEL.lower()} — в файлах CSV и Excel. "
-                 "Порядок — по индексу риска (P × C / 100), а класс — по ячейке матрицы 5×5 (уровни P и C): "
-                 "участок с P или C чуть ниже порога уровня может стоять выше по индексу, но получить класс ниже.",
-                 "Adjacent high-index kilometres are merged: the riskiest segment is shown, and the "
-                 "«segments_nearby» column says how many of the top 10% riskiest segments lie close by (within 300 m). "
-                 f"Coordinates and {Q_LABEL.lower()} are in the CSV and Excel files. "
-                 "Order is by risk index (P × C / 100), while the class comes from the 5×5 matrix cell (P and C levels): "
-                 "a segment with P or C just below a level threshold can rank higher by index but get a lower class."))
+    _p_thr = [round(t * (scoring.P_OPEN_SCALE if OPEN else 1)) for t in scoring.LEVEL_THRESHOLDS]
+    with st.expander(T("Как читать таблицу", "How to read the table")):
+        st.markdown(T("- Рейтинг строится внутри одной территории: набор слоёв у территорий разный, поэтому индексы "
+                      "разных территорий напрямую не сравниваются.\n"
+                      f"- Пороги уровней P: {' / '.join(map(str, _p_thr))}; пороги уровней C: "
+                      f"{' / '.join(map(str, scoring.LEVEL_THRESHOLDS))}.",
+                      "- The ranking is built within one area: areas have different sets of layers, so indices from "
+                      "different areas are not directly comparable.\n"
+                      f"- P level thresholds: {' / '.join(map(str, _p_thr))}; C level thresholds: "
+                      f"{' / '.join(map(str, scoring.LEVEL_THRESHOLDS))}."))
+        st.caption(T("Соседние километры с высоким индексом объединены: показан самый рискованный сегмент, "
+                     "в колонке «сегментов_рядом» — сколько сегментов из 10% самых рискованных лежат рядом (в пределах 300 м). "
+                     f"Координаты и {Q_LABEL.lower()} — в файлах CSV и Excel. "
+                     "Порядок — по индексу риска (P × C / 100), а класс — по ячейке матрицы 5×5 (уровни P и C): "
+                     "участок с P или C чуть ниже порога уровня может стоять выше по индексу, но получить класс ниже.",
+                     "Adjacent high-index kilometres are merged: the riskiest segment is shown, and the "
+                     "«segments_nearby» column says how many of the top 10% riskiest segments lie close by (within 300 m). "
+                     f"Coordinates and {Q_LABEL.lower()} are in the CSV and Excel files. "
+                     "Order is by risk index (P × C / 100), while the class comes from the 5×5 matrix cell (P and C levels): "
+                     "a segment with P or C just below a level threshold can rank higher by index but get a lower class."))
 
     with st.expander(T("Насколько рейтинг зависит от весов", "How much the ranking depends on the weights")):
         _sm, _n = _stab["summary"], _stab["top_n"]
@@ -751,7 +755,6 @@ The top of the ranking here is the {_n} riskiest segments of the area: the top 2
     sel = st.selectbox(T("Сегмент", "Segment"), top["segment_id"].tolist())
     pos = int(np.where(df["segment_id"].values == sel)[0][0])
     r = df.iloc[pos]
-    _p_thr = [round(t * (scoring.P_OPEN_SCALE if OPEN else 1)) for t in scoring.LEVEL_THRESHOLDS]
     st.write(T(f"**{r['risk_class'].capitalize()} класс** (ячейка матрицы P{r['level_p']} × C{r['level_c']}), "
                f"индекс риска {r['risk']:.1f} "
                f"(вероятность P = {r['P']:.1f}, последствия C = {r['C']:.1f}). "
@@ -760,10 +763,6 @@ The top of the ranking here is the {_n} riskiest segments of the area: the top 2
                f"risk index {r['risk']:.1f} "
                f"(probability P = {r['P']:.1f}, consequence C = {r['C']:.1f}). "
                f"{Q_LABEL}: {r['data_quality']:.0f}%."))
-    st.caption(T(f"Пороги уровней P: {' / '.join(map(str, _p_thr))}; пороги уровней C: "
-                 f"{' / '.join(map(str, scoring.LEVEL_THRESHOLDS))}.",
-                 f"P level thresholds: {' / '.join(map(str, _p_thr))}; C level thresholds: "
-                 f"{' / '.join(map(str, scoring.LEVEL_THRESHOLDS))}."))
     b1, b2 = st.columns(2)
     with b1:
         st.caption(T("Что повышает вероятность отказа (вклад в P, баллы)",
@@ -776,9 +775,6 @@ The top of the ranking here is the {_n} riskiest segments of the area: the top 2
         s = CC.iloc[pos].rename(index=ALL_LABELS)
         st.bar_chart(s[s > 0].sort_values(ascending=False))
 
-    st.subheader(T("Исходные данные по участку", "Input data for the segment"))
-    st.caption(T("Значения, из которых посчитан индекс: их можно сверить с вашими данными.",
-                 "The values the index was computed from: you can check them against your own data."))
     _NODATA = T("нет данных", "no data")
 
     def _fmt(v, f="{:.0f}"):
@@ -824,8 +820,12 @@ The top of the ranking here is the {_n} riskiest segments of the area: the top 2
         (T("NDWI (вода и заболоченность)", "NDWI (water and wetness)"), _fmt(r.get("satellite_ndwi"), "{:.2f}"),
          T("Sentinel-2 L2A, лето 2026", "Sentinel-2 L2A, summer 2026")),
     ]
-    st.dataframe(pd.DataFrame(_rows, columns=[T("Параметр", "Parameter"), T("Значение", "Value"),
-                                              T("Источник", "Source")]), hide_index=True)
+    with st.expander(T("Исходные данные по участку (из чего посчитан индекс)",
+                       "Input data for the segment (what the index is computed from)")):
+        st.caption(T("Значения, из которых посчитан индекс: их можно сверить с вашими данными.",
+                     "The values the index was computed from: you can check them against your own data."))
+        st.dataframe(pd.DataFrame(_rows, columns=[T("Параметр", "Parameter"), T("Значение", "Value"),
+                                                  T("Источник", "Source")]), hide_index=True)
 
     st.subheader(T("Отчёт по участку", "Segment report"))
     st.caption(T("PDF на 2 страницы: сводка, схема участка, причины и исходные данные. Можно приложить к заданию на обход.",
