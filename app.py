@@ -67,16 +67,10 @@ header[data-testid="stHeader"] {background: transparent;}
 """, unsafe_allow_html=True)
 
 # ------------------------------------------------------------------ язык интерфейса
-# Русский по умолчанию. Английский: переключатель в боковой панели или ссылка с ?lang=en.
-# Внутри модели всё по-русски (классы, вещества); перевод только при показе.
-_brand = st.sidebar.container()          # логотип окажется над переключателем языка
-LANG = st.sidebar.radio("Язык / Language", ["ru", "en"],
-                        index=1 if str(st.query_params.get("lang", "ru")).lower() == "en" else 0,
-                        format_func={"ru": "Русский", "en": "English"}.get, horizontal=True, key="lang")
-if LANG == "en":
-    st.query_params["lang"] = "en"
-elif "lang" in st.query_params:
-    del st.query_params["lang"]
+# Русский по умолчанию. Английская версия только по ссылке с ?lang=en (для иностранных экспертов),
+# переключателя в интерфейсе нет. Внутри модели всё по-русски (классы, вещества); перевод только при показе.
+_brand = st.sidebar.container()          # логотип и подпись наверху боковой панели
+LANG = "en" if str(st.query_params.get("lang", "ru")).lower() == "en" else "ru"
 EN = LANG == "en"
 
 
@@ -87,8 +81,11 @@ def T(ru, en):
 
 ROOT = Path(__file__).parent
 DATA = ROOT / "analyzed_segments.geojson"
-REGION_NAMES = {"komi": "Коми", "perm": "Пермь", "usinsk": "Усинск"}
-REGION_NAMES_EN = {"komi": "Komi", "perm": "Perm", "usinsk": "Usinsk"}
+# Территории = субъекты РФ. Усинск входит в Республику Коми, поэтому его папка regions/usinsk/ при загрузке
+# относится к "komi". Номера сегментов (USIN-0001…) при этом не меняются.
+REGION_NAMES = {"komi": "Республика Коми", "perm": "Пермский край"}
+REGION_NAMES_EN = {"komi": "Komi Republic", "perm": "Perm Krai"}
+REGION_MERGE = {"usinsk": "komi"}
 SUBSTANCE_EN = {"газ": "gas", "нефть": "crude oil", "нефтепродукты": "oil products", "не указано": "not specified"}
 NOW_YEAR = datetime.now().year
 
@@ -202,6 +199,7 @@ def load():
             part = gpd.read_file(p).to_crs(4326)
             if "region" not in part.columns:
                 part["region"] = "komi" if p == DATA else p.parent.name
+            part["region"] = part["region"].replace(REGION_MERGE)
             parts.append(part)
     return gpd.GeoDataFrame(pd.concat(parts, ignore_index=True), crs=4326)
 
@@ -371,7 +369,7 @@ with st.expander(T("О прототипе: что здесь настоящее,
 **Какие трубы показаны:** нефть, нефтепродукты и трубы без указания вещества. Газопроводы не показаны: при утечке газа нефтяного разлива нет.
 """)
 
-# Один выбор территории на всё приложение: карта, матрица, геология, сток и топ-20 показывают её.
+# Один выбор территории на всё приложение: карта, матрица, геология, сток и список ПОУ показывают её.
 # Рейтинг всё равно строится внутри одной территории (наборы слоёв у территорий разные).
 REGION = st.radio(T("Территория", "Area"), REGIONS, horizontal=True, format_func=region_label, key="region",
                   index=REGIONS.index("perm") if "perm" in REGIONS else 0)
@@ -421,7 +419,7 @@ c5.metric(T("Покрытие открытыми слоями", "Open-layer cove
 
 tab_map, tab_matrix, tab_geo, tab_flow, tab_top, tab_info = st.tabs(
     [T("Карта", "Map"), T("Матрица риска", "Risk matrix"), T("Геология", "Geology"), T("Сток разлива", "Spill path"),
-     T("Топ-20 для обхода", "Top 20 to inspect"), T("Методика и ограничения", "Method and limitations")])
+     T("Потенциально опасные участки", "Potentially hazardous sections"), T("Методика и ограничения", "Method and limitations")])
 
 # ------------------------------------------------------------------ карта
 with tab_map:
@@ -538,8 +536,8 @@ with tab_flow:
         if len(_cand) == 0:
             _cand = _fd
         ids = _cand.nlargest(20, "risk")["segment_id"].tolist()
-        sid = st.selectbox(T("Сегмент (топ-20 по риску, где поток стекает к реке)",
-                             "Segment (top 20 by risk where the flow reaches a river)"), ids, key="flow_sel")
+        sid = st.selectbox(T("Сегмент (20 самых рискованных, где поток стекает к реке)",
+                             "Segment (20 riskiest where the flow reaches a river)"), ids, key="flow_sel")
         one = df[df["segment_id"] == sid]
         r1 = one.iloc[0]
         _wet = r1["flow_via_wetland"] == 1
@@ -600,9 +598,11 @@ with tab_flow:
                          "Five points along each kilometre are checked and the shortest path to a river is kept "
                          "(a conservative estimate). Terrain is averaged to a ~90 m grid."))
 
-# ------------------------------------------------------------------ топ-20
+# ------------------------------------------------------------------ потенциально опасные участки (ПОУ)
 with tab_top:
     _tr = REGION
+    st.subheader(T("20 потенциально опасных участков, по убыванию риска",
+                   "20 potentially hazardous sections, by descending risk"))
     # Склеиваем соседние участки: берём 100 самых рискованных сегментов, объединяем те, что лежат
     # не дальше 300 м друг от друга, и показываем лучший сегмент из каждой группы.
     cand = df[df["region"] == _tr].nlargest(max(20, min(100, int(0.1 * (df["region"] == _tr).sum()))), "risk").copy()
@@ -626,7 +626,7 @@ with tab_top:
     top = top.nlargest(20, "risk").copy()
 
     # Устойчивость к весам: остаётся ли участок в верхушке рейтинга, если веса другие.
-    # «Верхушка» = столько самых рискованных сегментов, сколько понадобилось, чтобы собрать этот топ-20.
+    # «Верхушка» = столько самых рискованных сегментов, сколько понадобилось, чтобы собрать эти 20 участков.
     _reg_df = df[df["region"] == _tr]
     _depth = int(_reg_df["risk"].rank(ascending=False, method="max").loc[top.index].max())
     with st.spinner(T("Проверяем устойчивость рейтинга к весам…", "Checking how robust the ranking is to weights…")):
@@ -707,7 +707,7 @@ with tab_top:
         st.markdown(f"""
 The model weights are expert-set. To check that the ranking does not hinge on specific numbers, we recomputed it
 **{_stab['n_runs']} times**, each time changing all weights at random within **±{_stab['spread']:.0%}** of the current ones.
-The top of the ranking here is the {_n} riskiest segments of the area: the top 20 is built from them.
+The top of the ranking here is the {_n} riskiest segments of the area: the 20 sections are picked from them.
 
 - Segments in the list: {len(top)}. Stable (at the top in 90% of scenarios or more): **{_cnt_lab.get('устойчиво', 0)}**;
   mostly stable (60–90%): **{_cnt_lab.get('скорее устойчиво', 0)}**;
@@ -719,7 +719,7 @@ The top of the ranking here is the {_n} riskiest segments of the area: the top 2
 """ if EN else f"""
 Веса модели экспертные. Чтобы понять, не держится ли рейтинг на конкретных числах, мы пересчитали его
 **{_stab['n_runs']} раз**, каждый раз меняя все веса случайно в пределах **±{_stab['spread']:.0%}** от текущих.
-Верхушка рейтинга здесь — {_n} самых рискованных сегментов территории: из них собран топ-20.
+Верхушка рейтинга здесь — {_n} самых рискованных сегментов территории: из них выбраны 20 участков.
 
 - Участков в списке: {len(top)}. Устойчивы (в верхушке в 90% сценариев и чаще): **{_cnt_lab.get('устойчиво', 0)}**;
   скорее устойчивы (60–90%): **{_cnt_lab.get('скорее устойчиво', 0)}**;
@@ -744,14 +744,14 @@ The top of the ranking here is the {_n} riskiest segments of the area: the top 2
 
     d1, d2 = st.columns(2)
     d1.download_button(T("Скачать CSV", "Download CSV"), out_t.to_csv(index=False, sep=";").encode("utf-8-sig"),
-                       "terratrace_top20.csv", "text/csv")
+                       "terratrace_hazardous_sections.csv", "text/csv")
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        out_t.to_excel(w, index=False, sheet_name="Top20")
-    d2.download_button(T("Скачать Excel", "Download Excel"), buf.getvalue(), "terratrace_top20.xlsx",
+        out_t.to_excel(w, index=False, sheet_name=T("ПОУ", "Hazardous sections"))
+    d2.download_button(T("Скачать Excel", "Download Excel"), buf.getvalue(), "terratrace_hazardous_sections.xlsx",
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
-    st.subheader(T("Почему участок в топе", "Why this segment is in the top"))
+    st.subheader(T("Почему участок в списке", "Why this section is on the list"))
     sel = st.selectbox(T("Сегмент", "Segment"), top["segment_id"].tolist())
     pos = int(np.where(df["segment_id"].values == sel)[0][0])
     r = df.iloc[pos]
@@ -922,7 +922,7 @@ In "open data only" mode this is the share of open layers available for the segm
 - GLiM lithology is small-scale: for a pipeline corridor it is a general geological background, not local geology; on flat land it barely distinguishes segments.
 - In-line inspection and electrometry are demo only (if passport_demo.csv is loaded): real data exists only at the operator.
 - "Open data only" mode: pipe-record factors are excluded and external factor weights renormalised. It is an honest picture of what can be seen without operator data, but not a full risk assessment.
-- Robustness of the ranking to weights is checked on the "Top 20" tab: 200 recomputations with random weights (±50%) and removing each factor in turn. This shows which segments stay at the top under any reasonable weights, but does not replace calibration on real incidents.
+- Robustness of the ranking to weights is checked on the "Potentially hazardous sections" tab: 200 recomputations with random weights (±50%) and removing each factor in turn. This shows which segments stay at the top under any reasonable weights, but does not replace calibration on real incidents.
 - Risk classes use fixed thresholds on an uncalibrated scale: the distribution across classes is a property of the weights, not proof of danger.
 - Not included: ground deformation (InSAR, Sentinel-1), leak volume and viscosity, seismicity.
 """ if EN else """
@@ -963,7 +963,7 @@ P не поднимается выше ~40–45, и с обычными поро
 - Литология GLiM мелкомасштабная: для коридора трубы это общий геологический фон, а не локальная геология; на равнине она почти не различает участки.
 - ВТД и электрометрия пока демонстрационные (если загружен passport_demo.csv) — реальные данные есть только у оператора.
 - Режим «Только открытые данные»: факторы паспорта трубы исключены, веса внешних факторов пересчитаны. Это честная картина того, что видно без данных оператора, но не полная оценка риска.
-- Устойчивость рейтинга к весам проверяется на вкладке «Топ-20»: 200 пересчётов со случайными весами (±50%) и удаление каждого фактора по очереди. Это показывает, какие участки в топе при любых разумных весах, но не заменяет калибровку по реальным авариям.
+- Устойчивость рейтинга к весам проверяется на вкладке «Потенциально опасные участки»: 200 пересчётов со случайными весами (±50%) и удаление каждого фактора по очереди. Это показывает, какие участки в топе при любых разумных весах, но не заменяет калибровку по реальным авариям.
 - Классы риска определяются фиксированными порогами на неоткалиброванной шкале: распределение по классам — свойство весов, а не доказательство опасности.
 - Не учтены: смещения поверхности (InSAR, Sentinel-1), объём и вязкость утечки, сейсмика.
 """)
