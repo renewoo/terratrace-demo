@@ -12,6 +12,10 @@ fill_geology.py — дозаполняет грунт (SoilGrids) и мерзл�
   2. прогоняет по ним 4_geology.py во временной папке build/_fill_geology/;
   3. вписывает soil_*, permafrost_prob и geology_sources обратно, меняя только строки этих сегментов.
 Можно запускать повторно: уже заполненные сегменты не трогаются.
+
+Перенос результата без git (маленький файл вместо двух больших GeoJSON):
+  python fill_geology.py --export fill_geology.csv     после заполнения: выписать значения новых участков
+  python fill_geology.py --import fill_geology.csv     на другом компьютере: вписать их в файлы
 """
 import importlib.util
 import json
@@ -35,9 +39,40 @@ def missing(props):
     return props.get("build_src") and any(props.get(k) is None for k in FILL)
 
 
-def main():
+def export_csv(path):
+    import csv
     bfr = load_helpers()
-    files = [ROOT / "analyzed_segments.geojson"] + sorted((ROOT / "regions").glob("*/analyzed_segments.geojson"))
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["segment_id"] + FILL + ["geology_sources"])
+        for f in seg_files():
+            for line in bfr.feature_lines(f)[1]:
+                if '"build_src"' in line:
+                    p = json.loads(line)["properties"]
+                    w.writerow([p["segment_id"]] + ["" if p.get(k) is None else p[k] for k in FILL + ["geology_sources"]])
+    print("Записано:", path)
+
+
+def import_csv(path):
+    import csv
+    with open(path, encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    res = {r["segment_id"]: {k: (None if r[k] == "" else (r[k] if k == "geology_sources" else float(r[k])))
+                             for k in FILL + ["geology_sources"]} for r in rows}
+    write_back(load_helpers(), res)
+
+
+def seg_files():
+    return [ROOT / "analyzed_segments.geojson"] + sorted((ROOT / "regions").glob("*/analyzed_segments.geojson"))
+
+
+def main():
+    if len(sys.argv) > 2 and sys.argv[1] == "--export":
+        return export_csv(sys.argv[2])
+    if len(sys.argv) > 2 and sys.argv[1] == "--import":
+        return import_csv(sys.argv[2])
+    bfr = load_helpers()
+    files = seg_files()
     todo = []
     for f in files:
         _, feats, _ = bfr.feature_lines(f)
@@ -67,8 +102,12 @@ def main():
     filled = sum(1 for v in res.values() if v.get("soil_corrosivity") is not None)
     print(f"\nГрунт получен для {filled} из {len(res)}, мерзлота для "
           f"{sum(1 for v in res.values() if v.get('permafrost_prob') is not None)} из {len(res)}")
+    write_back(bfr, res)
 
-    for f in files:
+
+def write_back(bfr, res):
+    """Вписывает значения res {segment_id: {колонка: значение}} в строки добавленных участков."""
+    for f in seg_files():
         head, feats, tail = bfr.feature_lines(f)
         changed = 0
         for i, line in enumerate(feats):
