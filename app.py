@@ -435,21 +435,50 @@ with tab_map:
             name=T("Сегменты трубопровода", "Pipeline segments"),
             style_function=lambda ft: {"color": ft["properties"]["color"], "weight": 5, "opacity": 0.9},
             highlight_function=lambda ft: {"weight": 9, "opacity": 1},
+            # При наведении только короткая подсказка (влезает у любого края карты),
+            # полная карточка участка — по клику, под картой.
             tooltip=folium.GeoJsonTooltip(
-                fields=["segment_id", "risk_class", "risk", "P", "C", "data_quality", "reasons_p", "reasons_c"],
-                aliases=([ "Segment", "Class", "Risk index", "Probability P", "Consequence C",
-                          f"{Q_LABEL}, %", "Reasons (P)", "Reasons (C)"] if EN else
-                         ["Сегмент", "Класс", "Индекс риска", "Вероятность P", "Последствия C",
-                          f"{Q_LABEL}, %", "Причины (P)", "Причины (C)"])),
+                fields=["segment_id", "risk_class", "risk"],
+                aliases=(["Segment", "Class", "Risk index"] if EN else ["Сегмент", "Класс", "Индекс риска"])),
         ).add_to(m)
     folium.LayerControl().add_to(m)
-    st_folium(m, height=640, use_container_width=True, returned_objects=[])
+    _click = st_folium(m, height=640, use_container_width=True, returned_objects=["last_active_drawing"],
+                       key="main_map")
+    _props = ((_click or {}).get("last_active_drawing") or {}).get("properties") or {}
+    if _props.get("segment_id") in set(view["segment_id"]):
+        st.session_state["map_seg"] = _props["segment_id"]
     _lg = "".join(f'<span class="tt-leg"><i style="background:{CLASS_COLORS[c]}"></i>{cls_label(c)}</span>'
                   for c in ["критический", "высокий", "средний", "низкий"])
     st.markdown(f'<div>{_lg}<span class="tt-hint">'
-                + T('Наведите на участок, чтобы увидеть причины. Спутник: кнопка слоёв справа вверху.',
-                    'Hover over a segment to see the reasons. Satellite: layer button at the top right.')
+                + T('Нажмите на участок: его карточка с причинами появится под картой. '
+                    'Спутник: кнопка слоёв справа вверху.',
+                    'Click a segment: its card with the reasons appears below the map. '
+                    'Satellite: layer button at the top right.')
                 + '</span></div>', unsafe_allow_html=True)
+
+    # Карточка выбранного участка: под картой, на всю ширину, причины по строкам.
+    _sel = st.session_state.get("map_seg")
+    if _sel in set(view["segment_id"]):
+        _r = view.loc[view["segment_id"] == _sel].iloc[0]
+
+        def _reasons(txt):
+            items = [x.strip() for x in str(txt or "").split(";") if x.strip() and x.strip() != "—"]
+            return "\n".join(f"- {x}" for x in items) if items else T("_нет заметных факторов_",
+                                                                      "_no notable factors_")
+
+        with st.container(border=True):
+            st.markdown(T(f"#### Участок {_sel} · {_r['risk_class']} класс",
+                          f"#### Segment {_sel} · class: {_r['risk_class']}"))
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric(T("Индекс риска", "Risk index"), f"{_r['risk']:.1f}")
+            k2.metric(T("Вероятность P", "Probability P"), f"{_r['P']:.1f}")
+            k3.metric(T("Последствия C", "Consequence C"), f"{_r['C']:.1f}")
+            k4.metric(f"{Q_LABEL}, %", f"{_r['data_quality']:.0f}")
+            c1, c2 = st.columns(2)
+            c1.markdown(T("**Почему может случиться отказ (P)**", "**Why a failure may happen (P)**")
+                        + "\n\n" + _reasons(_r["reasons_p"]))
+            c2.markdown(T("**Что пострадает при разливе (C)**", "**What a spill would harm (C)**")
+                        + "\n\n" + _reasons(_r["reasons_c"]))
 
 # ------------------------------------------------------------------ матрица
 with tab_matrix:
