@@ -113,8 +113,67 @@ def trace_path(to, start, W, river, wet, dx_m, dy_m, max_dist):
         path.append(cur)
 
 
+def blocks_of(gdf):
+    """Делит сегменты на блоки 1x1 градус (по центру сегмента), если вся территория не помещается в одну сетку.
+    Так считается целый субъект (Коми, Пермский край): у каждого блока своя ЦМР с нормальным шагом."""
+    sx0, sy0, sx1, sy1 = gdf.total_bounds
+    mid = (sy0 + sy1) / 2
+    cells = (sx1 - sx0 + 0.12) * 111320 * np.cos(np.radians(mid)) / RES_M * (sy1 - sy0 + 0.08) * 111320 / RES_M
+    if cells <= MAX_CELLS:
+        return [(None, gdf.index)]
+    c = gdf.geometry.representative_point()
+    key = [f"{int(math.floor(y))}_{int(math.floor(x))}" for x, y in zip(c.x, c.y)]
+    groups = {}
+    for i, k in zip(gdf.index, key):
+        groups.setdefault(k, []).append(i)
+    return sorted(groups.items())
+
+
 def main():
     import geopandas as gpd
+    import pandas as pd
+
+    t0 = time.time()
+    gdf = gpd.read_file(GEOJSON).to_crs(4326)
+    shutil.copy(GEOJSON, GEOJSON.replace(".geojson", "_backup_hydro.geojson"))
+    rivers = gpd.read_file(RIVERS).to_crs(4326)
+    wetlands = gpd.read_file(WETLANDS).to_crs(4326)
+    blocks = blocks_of(gdf)
+    if len(blocks) > 1:
+        print(f"Территория большая: считаю по блокам 1x1 градус, блоков {len(blocks)}")
+    need_slope = "slope_deg" not in gdf.columns or gdf["slope_deg"].isna().all()
+    results, lines = [], []
+    for k, (key, idx) in enumerate(blocks):
+        if key is not None:
+            print(f"\n--- блок {k + 1}/{len(blocks)} ({key}), сегментов {len(idx)}")
+        cache = DEM_CACHE if key is None else f"dem_cache_{key}.npz"
+        res, ln = run_block(gdf.loc[idx], rivers, wetlands, cache, need_slope, pad=0.06 if key is None else 0.12)
+        results.append(res)
+        lines.append(ln)
+    res = pd.concat(results).reindex(gdf.index)
+    for col in res.columns:
+        gdf[col] = res[col].values
+    reaches, dists, via = gdf["flow_reaches_river"].tolist(), gdf["flow_dist_m"].tolist(), gdf["flow_via_wetland"].tolist()
+    gdf.to_file(GEOJSON, driver="GeoJSON")
+    paths = pd.concat(lines).reindex(gdf.index)
+    paths = gpd.GeoDataFrame({"segment_id": gdf["segment_id"], "flow_reaches_river": reaches,
+                              "flow_dist_m": dists, "geometry": paths.values}, crs=4326)
+    paths = paths[paths.geometry.notna()]
+    paths.to_file("flow_paths.geojson", driver="GeoJSON")
+
+    n_ok = int(sum(reaches))
+    print(f"\nГОТОВО за {time.time() - t0:.0f} с. Разлив доходит до реки (в пределах {MAX_DIST_M} м) "
+          f"у {n_ok} из {len(gdf)} сегментов; по болоту проходит у {int(sum(via))}.")
+    if n_ok:
+        print(f"Медианная длина пути до реки: {np.median([d for d, r in zip(dists, reaches) if r]):.0f} м")
+    print("Дальше: python -m streamlit run app.py")
+
+
+def run_block(gdf, rivers_all, wetlands_all, dem_cache, need_slope, pad=0.06):
+    """Считает уклон и путь разлива для набора сегментов на одной сетке ЦМР.
+    Возвращает (таблица колонок по индексам gdf, линии путей по индексам gdf)."""
+    import geopandas as gpd
+    import pandas as pd
     import rasterio
     import requests
     from rasterio import features
@@ -123,11 +182,8 @@ def main():
     from rasterio.warp import reproject
     from shapely.geometry import LineString
 
-    t0 = time.time()
-    gdf = gpd.read_file(GEOJSON).to_crs(4326)
-    shutil.copy(GEOJSON, GEOJSON.replace(".geojson", "_backup_hydro.geojson"))
     sx0, sy0, sx1, sy1 = gdf.total_bounds
-    minx, maxx, miny, maxy = sx0 - 0.06, sx1 + 0.06, sy0 - 0.04, sy1 + 0.04   # запас, чтобы путь не обрывался на краю
+    minx, maxx, miny, maxy = sx0 - pad, sx1 + pad, sy0 - pad * 2 / 3, sy1 + pad * 2 / 3   # запас, чтобы путь не обрывался на краю
 
     mid_lat = (miny + maxy) / 2
     m_lon, m_lat = 111320 * np.cos(np.radians(mid_lat)), 111320
@@ -137,16 +193,17 @@ def main():
         if W * H <= MAX_CELLS:
             break
         res *= 1.25
+    W, H = max(W, 3), max(H, 3)
     dx_m, dy_m = (maxx - minx) / W * m_lon, (maxy - miny) / H * m_lat
     print(f"Сетка {W} x {H} клеток, шаг около {dx_m:.0f} м")
 
     # ---------------- ЦМР: из кэша или скачиваем открытые плитки Copernicus DEM (ключи не нужны)
     dem = None
-    if Path(DEM_CACHE).exists():
-        z = np.load(DEM_CACHE)
+    if Path(dem_cache).exists():
+        z = np.load(dem_cache)
         if z["dem"].shape == (H, W) and np.allclose(z["bounds"], [minx, miny, maxx, maxy]):
             dem = z["dem"]
-            print("ЦМР взята из кэша", DEM_CACHE)
+            print("ЦМР взята из кэша", dem_cache)
     if dem is None:
         DEM_TILES_DIR.mkdir(exist_ok=True)
         tr_dem = from_bounds(minx, miny, maxx, maxy, W, H)
@@ -175,8 +232,8 @@ def main():
                               dst_crs="EPSG:4326", dst_nodata=np.nan,
                               src_nodata=ds.nodata if ds.nodata is not None else -32767.0,
                               resampling=Resampling.average, init_dest_nodata=False)
-        np.savez_compressed(DEM_CACHE, dem=dem, bounds=np.array([minx, miny, maxx, maxy]))
-        print("ЦМР подготовлена и сохранена в", DEM_CACHE)
+        np.savez_compressed(dem_cache, dem=dem, bounds=np.array([minx, miny, maxx, maxy]))
+        print("ЦМР подготовлена и сохранена в", dem_cache)
 
     dem = np.where(dem < -500, np.nan, dem)
     if np.isnan(dem).all():
@@ -190,15 +247,15 @@ def main():
     # ---------------- реки и болота -> маски клеток
     tr = from_bounds(minx, miny, maxx, maxy, W, H)
 
-    def mask(path):
-        g = gpd.read_file(path).to_crs(4326)
+    def mask(g):
+        g = g.cx[minx:maxx, miny:maxy]
         shapes = [(s, 1) for s in g.geometry if s is not None and not s.is_empty]
         if not shapes:
             return np.zeros(W * H, dtype=bool)
         return features.rasterize(shapes, out_shape=(H, W), transform=tr, all_touched=True,
                                   fill=0, dtype="uint8").astype(bool).ravel()
 
-    river, wet = mask(RIVERS), mask(WETLANDS)
+    river, wet = mask(rivers_all), mask(wetlands_all)
     print(f"Клеток-рек: {int(river.sum())}, клеток-болот: {int(wet.sum())}")
 
     # ---------------- трассировка: 5 точек вдоль каждого сегмента, берём самый короткий путь до реки
@@ -210,8 +267,10 @@ def main():
     def center(i):
         r, c = divmod(i, W)
         return (minx + (c + 0.5) / W * (maxx - minx), maxy - (r + 0.5) / H * (maxy - miny))
+
+    out = pd.DataFrame(index=gdf.index)
     # ---------------- уклон (раньше считался в 3_threats.py, но доступ к ЦМР через Sentinel Hub закрыт)
-    if "slope_deg" not in gdf.columns or gdf["slope_deg"].isna().all():
+    if need_slope:
         gy, gx = np.gradient(dem.astype("float64"), dy_m, dx_m)
         slope = np.degrees(np.arctan(np.hypot(gx, gy))).ravel()
         s_mean, s_max = [], []
@@ -220,9 +279,9 @@ def main():
             vals = [slope[cell(p.x, p.y)] for p in pts5]
             s_mean.append(round(float(np.mean(vals)), 2))
             s_max.append(round(float(np.max(vals)), 2))
-        gdf["slope_deg"], gdf["slope_max_deg"] = s_mean, s_max
+        out["slope_deg"], out["slope_max_deg"] = s_mean, s_max
         print(f"Уклон рассчитан по ЦМР (грубо, шаг сетки около {dx_m:.0f} м): средний {np.mean(s_mean):.2f} град.")
- 
+
     reaches, dists, via, lines = [], [], [], []
     for seg in gdf.geometry:
         best = None
@@ -240,21 +299,10 @@ def main():
         pts = [(sp.x, sp.y)] + [center(i) for i in path[::2] + ([path[-1]] if len(path) % 2 == 0 else [])]
         lines.append(LineString(pts) if len(pts) >= 2 else None)
 
-    gdf["flow_reaches_river"] = reaches
-    gdf["flow_dist_m"] = dists
-    gdf["flow_via_wetland"] = via
-    gdf.to_file(GEOJSON, driver="GeoJSON")
-    paths = gpd.GeoDataFrame({"segment_id": gdf["segment_id"], "flow_reaches_river": reaches,
-                              "flow_dist_m": dists, "geometry": lines}, crs=4326)
-    paths = paths[paths.geometry.notna()]
-    paths.to_file("flow_paths.geojson", driver="GeoJSON")
-
-    n_ok = int(sum(reaches))
-    print(f"\nГОТОВО за {time.time() - t0:.0f} с. Разлив доходит до реки (в пределах {MAX_DIST_M} м) "
-          f"у {n_ok} из {len(gdf)} сегментов; по болоту проходит у {int(sum(via))}.")
-    if n_ok:
-        print(f"Медианная длина пути до реки: {np.median([d for d, r in zip(dists, reaches) if r]):.0f} м")
-    print("Дальше: python -m streamlit run app.py")
+    out["flow_reaches_river"] = reaches
+    out["flow_dist_m"] = dists
+    out["flow_via_wetland"] = via
+    return out, pd.Series(lines, index=gdf.index, dtype=object)
 
 
 if __name__ == "__main__":

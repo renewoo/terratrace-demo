@@ -36,6 +36,10 @@
 
 # скрипты пересборки слоёв
 !0_download_osm.py
+!0b_download_overture.py
+!2c_sentinel_aws.py
+!build_full_region.py
+!fill_geology.py
 !1_geo_analysis.py
 !2b_sentinel_cdse.py
 !3_threats.py
